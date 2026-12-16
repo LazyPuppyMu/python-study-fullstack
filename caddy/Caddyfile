@@ -1,0 +1,17 @@
+:80 {
+    encode zstd gzip
+
+    @blocked_static {
+        path /.hallmark* /.* /*.md /verify_security.mjs
+    }
+    respond @blocked_static 404
+
+    handle /api/* {
+        reverse_proxy backend:8000
+    }
+
+    handle {
+        root * /srv/frontend
+        file_server
+    }
+}

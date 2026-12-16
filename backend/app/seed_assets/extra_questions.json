@@ -1,0 +1,808 @@
+[
+  {
+    "title": "【入门】累计正整数",
+    "description": "写一个函数，计算整数列表中所有严格大于 0 的元素之和。",
+    "requirement": "values 是长度 0～1000 的整数列表，元素均在 -10⁶～10⁶。返回一个整数。负数和零不计入，重复的正数按出现次数累加，空列表返回 0。由判题器调用函数，直接返回结果。",
+    "language": "python",
+    "entry_point": "sum_positive",
+    "starter_code": "def sum_positive(values):\n    pass\n",
+    "max_score": 100,
+    "status": "published",
+    "test_cases": [
+      {
+        "input_data": [
+          [
+            3,
+            1,
+            2
+          ]
+        ],
+        "expected_output": 6,
+        "description": "三个正整数",
+        "is_hidden": false
+      },
+      {
+        "input_data": [
+          [
+            5,
+            0,
+            2
+          ]
+        ],
+        "expected_output": 7,
+        "description": "正整数与零",
+        "is_hidden": false
+      },
+      {
+        "input_data": [
+          [
+            -4,
+            5,
+            -2,
+            3
+          ]
+        ],
+        "expected_output": 8,
+        "description": "正负混合",
+        "is_hidden": true
+      },
+      {
+        "input_data": [
+          [
+            -4,
+            0,
+            -2
+          ]
+        ],
+        "expected_output": 0,
+        "description": "没有正整数",
+        "is_hidden": true
+      },
+      {
+        "input_data": [
+          []
+        ],
+        "expected_output": 0,
+        "description": "空列表",
+        "is_hidden": true
+      }
+    ],
+    "rubrics": [
+      {
+        "criterion": "核心逻辑",
+        "score": 65,
+        "type": "logic",
+        "description": "遍历列表并累加所有正整数，重复出现的值逐项计入。"
+      },
+      {
+        "criterion": "边界处理",
+        "score": 25,
+        "type": "edge",
+        "description": "混合负数、全非正与空列表均按题意返回。"
+      },
+      {
+        "criterion": "代码规范",
+        "score": 10,
+        "type": "style",
+        "description": "保留函数签名，变量含义清晰，直接返回整数。"
+      }
+    ]
+  },
+  {
+    "title": "【入门】校园活动报名等级",
+    "description": "按报名测评分数返回等级字符串。",
+    "requirement": "score 为整数。小于 0 或大于 100 时返回 \"invalid\"。90～100 返回 \"A\"，75～89 返回 \"B\"，60～74 返回 \"C\"，0～59 返回 \"D\"。区间均包含所列端点。由判题器调用函数，直接返回结果。",
+    "language": "python",
+    "entry_point": "score_band",
+    "starter_code": "def score_band(score):\n    pass\n",
+    "max_score": 100,
+    "status": "published",
+    "test_cases": [
+      {
+        "input_data": [
+          84
+        ],
+        "expected_output": "B",
+        "description": "位于 B 档内",
+        "is_hidden": false
+      },
+      {
+        "input_data": [
+          52
+        ],
+        "expected_output": "D",
+        "description": "位于 D 档内",
+        "is_hidden": false
+      },
+      {
+        "input_data": [
+          90
+        ],
+        "expected_output": "A",
+        "description": "A 档下界",
+        "is_hidden": true
+      },
+      {
+        "input_data": [
+          60
+        ],
+        "expected_output": "C",
+        "description": "及格阈值",
+        "is_hidden": true
+      },
+      {
+        "input_data": [
+          101
+        ],
+        "expected_output": "invalid",
+        "description": "超过有效上限",
+        "is_hidden": true
+      }
+    ],
+    "rubrics": [
+      {
+        "criterion": "核心逻辑",
+        "score": 65,
+        "type": "logic",
+        "description": "按有效范围与区间返回指定等级字符串。"
+      },
+      {
+        "criterion": "边界处理",
+        "score": 25,
+        "type": "edge",
+        "description": "阈值端点归档正确，范围之外返回 invalid。"
+      },
+      {
+        "criterion": "代码规范",
+        "score": 10,
+        "type": "style",
+        "description": "分支顺序清晰，保留函数签名并直接返回字符串。"
+      }
+    ]
+  },
+  {
+    "title": "【入门】清洗课程标签",
+    "description": "把用户输入的多段课程标签整理为一个便于检索的标识。",
+    "requirement": "text 是长度 0～1000 的字符串，字符仅包含英文字母、数字、空格、制表符和换行符。按连续空白拆分文本，将每段英文字母转成小写，再用单个连字符 '-' 拼接各段。全空白或空串返回空字符串。由判题器调用函数，直接返回结果。",
+    "language": "python",
+    "entry_point": "clean_tag",
+    "starter_code": "def clean_tag(text):\n    pass\n",
+    "max_score": 100,
+    "status": "published",
+    "test_cases": [
+      {
+        "input_data": [
+          "Python Basics"
+        ],
+        "expected_output": "python-basics",
+        "description": "双词标签",
+        "is_hidden": false
+      },
+      {
+        "input_data": [
+          "Lab 2 A"
+        ],
+        "expected_output": "lab-2-a",
+        "description": "保留数字",
+        "is_hidden": false
+      },
+      {
+        "input_data": [
+          ""
+        ],
+        "expected_output": "",
+        "description": "空串",
+        "is_hidden": true
+      },
+      {
+        "input_data": [
+          "  \t\n  "
+        ],
+        "expected_output": "",
+        "description": "全空白",
+        "is_hidden": true
+      },
+      {
+        "input_data": [
+          "\tDATA  \n Types\t"
+        ],
+        "expected_output": "data-types",
+        "description": "混合空白与首尾分隔符",
+        "is_hidden": true
+      }
+    ],
+    "rubrics": [
+      {
+        "criterion": "核心逻辑",
+        "score": 65,
+        "type": "logic",
+        "description": "按空白拆分、转小写并用单个连字符拼接。"
+      },
+      {
+        "criterion": "边界处理",
+        "score": 25,
+        "type": "edge",
+        "description": "正确处理全空白、空串及混合的连续空白。"
+      },
+      {
+        "criterion": "代码规范",
+        "score": 10,
+        "type": "style",
+        "description": "保留函数签名，字符串变换过程易读，直接返回结果。"
+      }
+    ]
+  },
+  {
+    "title": "【基础】按提交顺序统计题号",
+    "description": "统计各题号的提交次数，并保持各题号第一次出现的顺序。",
+    "requirement": "problem_ids 是长度 0～1000 的列表，每个元素是长度 1～20、只包含英文字母和数字的字符串。区分大小写。返回二维列表，每项为 [题号, 次数]，按题号第一次出现的先后排列；空列表返回 []。保持输入列表原样。由判题器调用函数，直接返回结果。",
+    "language": "python",
+    "entry_point": "count_submissions",
+    "starter_code": "def count_submissions(problem_ids):\n    pass\n",
+    "max_score": 100,
+    "status": "published",
+    "test_cases": [
+      {
+        "input_data": [
+          [
+            "P2",
+            "P1",
+            "P2"
+          ]
+        ],
+        "expected_output": [
+          [
+            "P2",
+            2
+          ],
+          [
+            "P1",
+            1
+          ]
+        ],
+        "description": "首次出现顺序与字典序不同",
+        "is_hidden": false
+      },
+      {
+        "input_data": [
+          [
+            "A",
+            "B",
+            "C"
+          ]
+        ],
+        "expected_output": [
+          [
+            "A",
+            1
+          ],
+          [
+            "B",
+            1
+          ],
+          [
+            "C",
+            1
+          ]
+        ],
+        "description": "每个题号只出现一次",
+        "is_hidden": false
+      },
+      {
+        "input_data": [
+          []
+        ],
+        "expected_output": [],
+        "description": "无提交",
+        "is_hidden": true
+      },
+      {
+        "input_data": [
+          [
+            "Z",
+            "Z",
+            "Z"
+          ]
+        ],
+        "expected_output": [
+          [
+            "Z",
+            3
+          ]
+        ],
+        "description": "单一题号反复提交",
+        "is_hidden": true
+      },
+      {
+        "input_data": [
+          [
+            "A",
+            "a",
+            "A"
+          ]
+        ],
+        "expected_output": [
+          [
+            "A",
+            2
+          ],
+          [
+            "a",
+            1
+          ]
+        ],
+        "description": "大小写视为不同题号",
+        "is_hidden": true
+      }
+    ],
+    "rubrics": [
+      {
+        "criterion": "核心逻辑",
+        "score": 65,
+        "type": "logic",
+        "description": "准确统计每个题号并按首次出现顺序生成二维列表。"
+      },
+      {
+        "criterion": "边界处理",
+        "score": 25,
+        "type": "edge",
+        "description": "正确处理空提交、重复题号和大小写差异。"
+      },
+      {
+        "criterion": "代码规范",
+        "score": 10,
+        "type": "style",
+        "description": "保留函数签名和输入列表，使用清晰的计数或遍历逻辑。"
+      }
+    ]
+  },
+  {
+    "title": "【基础】最长连续打卡天数",
+    "description": "按时间顺序找出连续打卡的最长天数。",
+    "requirement": "days 是长度 0～1000 的列表，每个元素是整数 0 或 1，分别表示缺卡和打卡。返回连续 1 的最大长度，空列表或全部为 0 时返回 0。保持输入列表原样。由判题器调用函数，直接返回结果。",
+    "language": "python",
+    "entry_point": "longest_streak",
+    "starter_code": "def longest_streak(days):\n    pass\n",
+    "max_score": 100,
+    "status": "published",
+    "test_cases": [
+      {
+        "input_data": [
+          [
+            1,
+            1,
+            0,
+            1
+          ]
+        ],
+        "expected_output": 2,
+        "description": "最长段位于开头",
+        "is_hidden": false
+      },
+      {
+        "input_data": [
+          [
+            0,
+            1,
+            0,
+            1,
+            0
+          ]
+        ],
+        "expected_output": 1,
+        "description": "多段并列",
+        "is_hidden": false
+      },
+      {
+        "input_data": [
+          []
+        ],
+        "expected_output": 0,
+        "description": "空列表",
+        "is_hidden": true
+      },
+      {
+        "input_data": [
+          [
+            0,
+            0,
+            0
+          ]
+        ],
+        "expected_output": 0,
+        "description": "没有打卡",
+        "is_hidden": true
+      },
+      {
+        "input_data": [
+          [
+            1,
+            0,
+            1,
+            1,
+            1
+          ]
+        ],
+        "expected_output": 3,
+        "description": "最长段直到最后一天",
+        "is_hidden": true
+      }
+    ],
+    "rubrics": [
+      {
+        "criterion": "核心逻辑",
+        "score": 65,
+        "type": "logic",
+        "description": "正确累计当前连续段、在缺卡时清零并维护最大值。"
+      },
+      {
+        "criterion": "边界处理",
+        "score": 25,
+        "type": "edge",
+        "description": "处理空列表、全零和最长段位于末尾的情况。"
+      },
+      {
+        "criterion": "代码规范",
+        "score": 10,
+        "type": "style",
+        "description": "保留函数签名和输入列表，当前长度与最大长度含义清晰。"
+      }
+    ]
+  },
+  {
+    "title": "【提高】查找最早完成的组合",
+    "description": "按列表顺序寻找和为目标值的两个元素，返回下标。",
+    "requirement": "values 是长度 0～10000 的整数列表，元素和整数 target 均在 -10⁹～10⁹。返回 [i, j]，满足 0 ≤ i < j 且 values[i] + values[j] == target；优先选最小的 j，若同一 j 有多个可选 i，就选最小的 i。无解返回 []。保持输入列表原样。要求使用哈希查找或其他平均 O(n) 时间方案。由判题器调用函数，直接返回结果。",
+    "language": "python",
+    "entry_point": "first_pair",
+    "starter_code": "def first_pair(values, target):\n    pass\n",
+    "max_score": 100,
+    "status": "published",
+    "test_cases": [
+      {
+        "input_data": [
+          [
+            4,
+            1,
+            6,
+            5
+          ],
+          7
+        ],
+        "expected_output": [
+          1,
+          2
+        ],
+        "description": "优先选择较早完成的组合",
+        "is_hidden": false
+      },
+      {
+        "input_data": [
+          [
+            2,
+            7,
+            11,
+            15
+          ],
+          9
+        ],
+        "expected_output": [
+          0,
+          1
+        ],
+        "description": "两个不同值配对",
+        "is_hidden": false
+      },
+      {
+        "input_data": [
+          [
+            3,
+            3,
+            4
+          ],
+          7
+        ],
+        "expected_output": [
+          0,
+          2
+        ],
+        "description": "同一右端点选择最早左端点",
+        "is_hidden": true
+      },
+      {
+        "input_data": [
+          [
+            5
+          ],
+          10
+        ],
+        "expected_output": [],
+        "description": "同一元素不能使用两次",
+        "is_hidden": true
+      },
+      {
+        "input_data": [
+          [
+            0,
+            -1,
+            -1,
+            2
+          ],
+          -2
+        ],
+        "expected_output": [
+          1,
+          2
+        ],
+        "description": "两个重复负数可使用不同下标",
+        "is_hidden": true
+      }
+    ],
+    "rubrics": [
+      {
+        "criterion": "核心逻辑",
+        "score": 65,
+        "type": "logic",
+        "description": "准确查找补数并按 j、i 的优先级返回下标，达到平均 O(n) 时间。"
+      },
+      {
+        "criterion": "边界处理",
+        "score": 25,
+        "type": "edge",
+        "description": "正确处理无解、禁止自配对、重复值和负数。"
+      },
+      {
+        "criterion": "代码规范",
+        "score": 10,
+        "type": "style",
+        "description": "保留函数签名和输入列表，变量能区分下标、元素及补数。"
+      }
+    ]
+  },
+  {
+    "title": "【提高】合并教室预约时段",
+    "description": "将同一间教室有重叠或相接的预约时段合并，便于查询占用时间。",
+    "requirement": "slots 是长度 0～10000 的二维列表，每项为 [start, end]，满足 0 ≤ start < end ≤ 1440，单位为分钟。每项表示左闭右开区间。后一区间 start ≤ 当前区间 end 时合并，端点相接也合并。返回按开始时间升序排列的二维列表；无预约时返回 []。保持输入列表及其中各区间原样。要求 O(n log n) 时间。由判题器调用函数，直接返回结果。",
+    "language": "python",
+    "entry_point": "merge_slots",
+    "starter_code": "def merge_slots(slots):\n    pass\n",
+    "max_score": 100,
+    "status": "published",
+    "test_cases": [
+      {
+        "input_data": [
+          [
+            [
+              20,
+              40
+            ],
+            [
+              0,
+              30
+            ],
+            [
+              60,
+              90
+            ]
+          ]
+        ],
+        "expected_output": [
+          [
+            0,
+            40
+          ],
+          [
+            60,
+            90
+          ]
+        ],
+        "description": "乱序、重叠和空档",
+        "is_hidden": false
+      },
+      {
+        "input_data": [
+          [
+            [
+              10,
+              20
+            ],
+            [
+              30,
+              40
+            ]
+          ]
+        ],
+        "expected_output": [
+          [
+            10,
+            20
+          ],
+          [
+            30,
+            40
+          ]
+        ],
+        "description": "两段独立预约",
+        "is_hidden": false
+      },
+      {
+        "input_data": [
+          []
+        ],
+        "expected_output": [],
+        "description": "无预约",
+        "is_hidden": true
+      },
+      {
+        "input_data": [
+          [
+            [
+              0,
+              10
+            ],
+            [
+              20,
+              30
+            ],
+            [
+              10,
+              20
+            ]
+          ]
+        ],
+        "expected_output": [
+          [
+            0,
+            30
+          ]
+        ],
+        "description": "端点相接形成连续链",
+        "is_hidden": true
+      },
+      {
+        "input_data": [
+          [
+            [
+              60,
+              120
+            ],
+            [
+              60,
+              120
+            ],
+            [
+              70,
+              80
+            ],
+            [
+              120,
+              1440
+            ]
+          ]
+        ],
+        "expected_output": [
+          [
+            60,
+            1440
+          ]
+        ],
+        "description": "重复、包含与当日终点",
+        "is_hidden": true
+      }
+    ],
+    "rubrics": [
+      {
+        "criterion": "核心逻辑",
+        "score": 65,
+        "type": "logic",
+        "description": "合并所有重叠或相接的区间，保持输出有序并达到 O(n log n) 时间。"
+      },
+      {
+        "criterion": "边界处理",
+        "score": 25,
+        "type": "edge",
+        "description": "正确处理空输入、端点相接、重复区间和完全包含。"
+      },
+      {
+        "criterion": "代码规范",
+        "score": 10,
+        "type": "style",
+        "description": "保留函数签名，清晰表示区间端点，不修改原列表及其子列表。"
+      }
+    ]
+  },
+  {
+    "title": "【进阶】统计目标和连续片段",
+    "description": "统计所有元素之和等于目标值的非空连续片段数。",
+    "requirement": "values 是长度 0～100000 的整数列表，元素和整数 target 均在 -10⁹～10⁹。每个下标区间单独计数，允许片段重叠，返回整数。保持输入列表原样。要求平均 O(n) 时间。由判题器调用函数，直接返回结果。",
+    "language": "python",
+    "entry_point": "count_target_segments",
+    "starter_code": "def count_target_segments(values, target):\n    pass\n",
+    "max_score": 100,
+    "status": "published",
+    "test_cases": [
+      {
+        "input_data": [
+          [
+            1,
+            2,
+            1
+          ],
+          3
+        ],
+        "expected_output": 2,
+        "description": "两个重叠的连续片段",
+        "is_hidden": false
+      },
+      {
+        "input_data": [
+          [
+            2,
+            1,
+            2
+          ],
+          5
+        ],
+        "expected_output": 1,
+        "description": "整个列表满足目标",
+        "is_hidden": false
+      },
+      {
+        "input_data": [
+          [],
+          0
+        ],
+        "expected_output": 0,
+        "description": "空列表不产生片段",
+        "is_hidden": true
+      },
+      {
+        "input_data": [
+          [
+            0,
+            0,
+            0
+          ],
+          0
+        ],
+        "expected_output": 6,
+        "description": "目标为零且有重复前缀和",
+        "is_hidden": true
+      },
+      {
+        "input_data": [
+          [
+            1,
+            -1,
+            1,
+            -1
+          ],
+          0
+        ],
+        "expected_output": 4,
+        "description": "正负抵消产生多个片段",
+        "is_hidden": true
+      }
+    ],
+    "rubrics": [
+      {
+        "criterion": "核心逻辑",
+        "score": 65,
+        "type": "logic",
+        "description": "准确统计所有满足目标和的连续片段，允许重叠并达到平均 O(n) 时间。"
+      },
+      {
+        "criterion": "边界处理",
+        "score": 25,
+        "type": "edge",
+        "description": "正确计入从下标 0 开始的片段和重复前缀和，排除空片段。"
+      },
+      {
+        "criterion": "代码规范",
+        "score": 10,
+        "type": "style",
+        "description": "保留函数签名和输入列表，清楚区分当前前缀和、频次与答案。"
+      }
+    ]
+  }
+]

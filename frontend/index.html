@@ -1,0 +1,925 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' http://localhost:* http://127.0.0.1:* https:; object-src 'none'; base-uri 'none'; form-action 'self';">
+  <title>Python 课练 · 教-学-评一体化平台 v3</title>
+  <link rel="stylesheet" href="styles.css?v=20261215-guard.1">
+</head>
+<body class="unauthenticated">
+
+<!-- SVG 图标库 -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m9 6 6 6-6 6"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 5v14l11-7z"/></symbol>
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
+  <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3c.5 4.5 2.5 6.5 7 7-4.5.5-6.5 2.5-7 7-.5-4.5-2.5-6.5-7-7 4.5-.5 6.5-2.5 7-7Z"/></symbol>
+  <symbol id="i-bulb" viewBox="0 0 24 24"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-3.5 10.9c.6.5 1 1.2 1 2V16h5v-.1c0-.8.4-1.5 1-2A6 6 0 0 0 12 3Z"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.5 4.5L19 7.5"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5zM20 5.5A1.5 1.5 0 0 0 18.5 4H13v16h5.5a1.5 1.5 0 0 0 1.5-1.5z"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></symbol>
+  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.5-4.5L3 9"/><path d="M3 4v5h5M4 13a8 8 0 0 0 14.5 4.5L21 15"/><path d="M21 20v-5h-5"/></symbol>
+  <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
+  <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+  <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v6c0 4.5 3 7.8 7 9 4-1.2 7-4.5 7-9V6l-7-3Z"/></symbol>
+  <symbol id="i-cpu" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/><path d="M9 2v4M15 2v4M9 18v4M15 18v4M2 9h4M2 15h4M18 9h4M18 15h4"/></symbol>
+  <symbol id="i-quote" viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h13"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5z"/><path d="m3 13 9 5 9-5"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-clipboard" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="16" rx="2"/><path d="M9 5.5V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v1.5M9 11h6M9 15h6"/></symbol>
+  <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5M21 12H9"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5M12 3v12"/></symbol>
+</svg>
+
+<!-- ===================== 独立登录门禁界面 ===================== -->
+<section class="login-screen" id="loginScreen" aria-label="系统登录">
+  <div class="login-shell">
+    <div class="login-visual">
+      <div class="hero-glow"></div>
+      <svg class="hero-lines" viewBox="0 0 800 560" preserveAspectRatio="none" aria-hidden="true">
+        <defs>
+          <linearGradient id="loginLg" x1="0" x2="1" y1="0" y2="0">
+            <stop offset="0" stop-color="#0a59f7" stop-opacity="0"/>
+            <stop offset=".55" stop-color="#5c8dff" stop-opacity=".9"/>
+            <stop offset="1" stop-color="#b9a6ff" stop-opacity="0"/>
+          </linearGradient>
+        </defs>
+        <g fill="none" stroke="url(#loginLg)" stroke-width="1">
+          <path d="M0 470 C 220 460, 360 330, 520 250 S 760 120, 820 60"/>
+          <path d="M0 488 C 235 475, 375 350, 535 268 S 768 142, 820 88" opacity=".75"/>
+          <path d="M0 506 C 250 490, 390 370, 550 286 S 775 164, 820 116" opacity=".5"/>
+          <path d="M0 524 C 265 505, 405 390, 565 304 S 782 186, 820 144" opacity=".28"/>
+        </g>
+      </svg>
+      <div class="login-visual-inner">
+        <div class="brand"><span class="brand-mark">&gt;_</span>Python 课练<small>教-学-评一体化</small></div>
+        <div class="login-visual-copy">
+          <span class="eyebrow">真实数据互联 · 角色权限隔离</span>
+          <h1>先确认身份，<br>再进入工作台。</h1>
+          <p>学生、教师与管理员分别拥有独立的操作视图与权限边界。所有任务、代码提交、AI 初评与最终成绩均与后端服务实时同步。</p>
+        </div>
+        <div class="login-role-highlights">
+          <div><b>学生端</b><span>查看已发布任务、提交代码、接收教师最终成绩与 AI 课程辅导</span></div>
+          <div><b>教师端</b><span>发布与管理题目、查看学生提交与沙箱日志、复核并发布成绩</span></div>
+          <div><b>管理员</b><span>最高系统权限，管理全站用户账号并统筹任务、复核与知识库</span></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="login-panel">
+      <div class="login-card">
+        <div class="login-card-head">
+          <h2>账号登录</h2>
+          <p id="loginRoleHint">请选择你的身份并输入账号密码</p>
+        </div>
+
+        <div class="role-tabs" id="loginRoleTabs" role="tablist" aria-label="选择登录身份">
+          <button type="button" class="role-tab active" data-login-role="student" role="tab" aria-selected="true">
+            <svg class="ic sm"><use href="#i-book"/></svg>学生
+          </button>
+          <button type="button" class="role-tab" data-login-role="teacher" role="tab" aria-selected="false">
+            <svg class="ic sm"><use href="#i-clipboard"/></svg>教师
+          </button>
+          <button type="button" class="role-tab" data-login-role="admin" role="tab" aria-selected="false">
+            <svg class="ic sm"><use href="#i-shield"/></svg>管理员
+          </button>
+        </div>
+
+        <div class="http-warn" id="httpWarnBanner" hidden>
+          当前服务地址为明文 HTTP，校园网正式环境建议通过 HTTPS 同源部署，避免传输凭证被窃听。
+        </div>
+
+        <div class="modal-err" id="loginErr" role="alert"></div>
+
+        <form id="loginForm" autocomplete="off">
+          <div class="field">
+            <label for="loginUsername">账号</label>
+            <input id="loginUsername" name="username" type="text" placeholder="请输入账号" autocomplete="username" required>
+          </div>
+          <div class="field">
+            <label for="loginPassword">密码</label>
+            <input id="loginPassword" name="password" type="password" placeholder="请输入密码" autocomplete="current-password" required>
+          </div>
+
+          <details class="api-config-fold" id="apiConfigFold">
+            <summary>后端服务地址配置</summary>
+            <div class="field" style="margin-top:10px;margin-bottom:0">
+              <label for="loginApiBase">API 地址</label>
+              <input id="loginApiBase" name="apiBase" type="url" required>
+            </div>
+          </details>
+
+          <button type="submit" class="btn btn-dark btn-lg login-submit-btn" id="loginSubmitBtn">
+            登录进入系统 <svg class="ic sm"><use href="#i-arrow"/></svg>
+          </button>
+        </form>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ===================== 顶部导航（登录后按角色动态渲染） ===================== -->
+<header class="nav" id="mainNav">
+  <div class="wrap">
+    <a class="brand" id="brandHomeLink" href="#/"><span class="brand-mark">&gt;_</span>Python 课练<small id="brandRoleTag"></small></a>
+    <button class="mobile-nav-toggle" type="button" id="mobileNavToggle" aria-expanded="false" aria-controls="roleNavLinks navActions">
+      <span id="mobileNavCurrent">功能菜单</span><svg class="ic sm" aria-hidden="true"><use href="#i-down"/></svg>
+    </button>
+    <nav class="nav-links" id="roleNavLinks" aria-label="主导航"></nav>
+    <div class="nav-right" id="navActions">
+      <span class="mode-pill live" id="serverStatusPill">已连接后端</span>
+      <button class="icon-btn" id="refreshBtn" title="同步最新数据" aria-label="同步最新数据">
+        <svg class="ic"><use href="#i-refresh"/></svg>
+      </button>
+      <div class="user" id="navUserInfo">
+        <span class="avatar" id="navAvatar"></span>
+        <div class="user-meta">
+          <b id="navUserName"></b>
+          <span id="navUserRole"></span>
+        </div>
+      </div>
+      <button class="icon-btn" id="logoutBtn" title="退出登录" aria-label="退出登录">
+        <svg class="ic"><use href="#i-logout"/></svg>
+      </button>
+    </div>
+  </div>
+</header>
+
+<main id="appMain">
+
+<!-- =========================================================================
+     一、学生端专属视图（仅 student 角色可访问）
+     ========================================================================= -->
+
+<!-- 学生端：首页 -->
+<section class="view" data-view="s-home" data-role="student">
+  <div class="hero">
+    <div class="hero-glow"></div>
+    <svg class="hero-lines" viewBox="0 0 800 560" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <linearGradient id="lg1" x1="0" x2="1" y1="0" y2="0">
+          <stop offset="0" stop-color="#0a59f7" stop-opacity="0"/>
+          <stop offset=".55" stop-color="#5c8dff" stop-opacity=".9"/>
+          <stop offset="1" stop-color="#b9a6ff" stop-opacity="0"/>
+        </linearGradient>
+      </defs>
+      <g fill="none" stroke="url(#lg1)" stroke-width="1">
+        <path d="M0 470 C 220 460, 360 330, 520 250 S 760 120, 820 60"/>
+        <path d="M0 486 C 235 474, 375 350, 535 268 S 768 142, 820 88" opacity=".7"/>
+        <path d="M0 502 C 250 488, 390 370, 550 286 S 775 164, 820 116" opacity=".45"/>
+      </g>
+    </svg>
+    <div class="wrap">
+      <span class="eyebrow" id="sHeroEyebrow">学生学习空间</span>
+      <h1 id="sHeroTitle">正在同步任务…</h1>
+      <p class="hero-sub" id="sHeroSub"></p>
+      <div class="hero-actions">
+        <a class="btn btn-light btn-lg" id="sHeroContinue" href="#/s-tasks">查看课程任务 <svg class="ic"><use href="#i-arrow"/></svg></a>
+        <a class="btn btn-ghost-dark btn-lg" href="#/s-feedback">查看评价反馈</a>
+        <a class="btn btn-ghost-dark btn-lg" href="#/s-profile"><svg class="ic sm"><use href="#i-spark"/></svg>学习情况 AI 评价</a>
+      </div>
+      <div class="hero-stats" id="sHeroStats"></div>
+    </div>
+  </div>
+
+  <div class="wrap">
+    <div class="section">
+      <div class="section-head">
+        <div><h2>已发布任务</h2><p>由教师端实时发布的 Python 编程任务</p></div>
+        <a class="link" href="#/s-tasks">全部任务 <svg class="ic sm"><use href="#i-arrow"/></svg></a>
+      </div>
+      <div class="todo-grid" id="sTodoGrid"></div>
+    </div>
+
+    <div class="section">
+      <div class="home-split">
+        <div class="card panel">
+          <div class="panel-head"><h3>最近提交与反馈</h3><a class="link" href="#/s-feedback">全部 <svg class="ic sm"><use href="#i-arrow"/></svg></a></div>
+          <ul class="fb-list" id="sHomeFeedback"></ul>
+        </div>
+        <div class="card panel">
+          <div class="panel-head"><h3>任务完成概览</h3><a class="link" href="#/s-profile">学习情况与 AI 评价 <svg class="ic sm"><use href="#i-arrow"/></svg></a></div>
+          <div class="chap-list" id="sHomeProgress"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+  <footer class="footer"><div class="wrap"><span>Python 课练 · 学生端</span><span class="footer-source"></span></div></footer>
+</section>
+
+<!-- 学生端：课程任务 -->
+<section class="view" data-view="s-tasks" data-role="student">
+  <div class="wrap">
+    <div class="page-head">
+      <span class="eyebrow">实时同步自后端题库</span>
+      <h1>课程任务</h1>
+      <p id="sTasksSummary">正在加载已发布任务…</p>
+    </div>
+    <div class="task-toolbar">
+      <div class="seg" id="sStatusSeg">
+        <button class="on" data-s="all">全部</button>
+        <button data-s="todo">待完成</button>
+        <button data-s="review">待复核</button>
+        <button data-s="passed">已出分</button>
+      </div>
+      <label class="search"><svg class="ic"><use href="#i-search"/></svg><input id="sTaskSearch" placeholder="搜索题目标题或要求"></label>
+    </div>
+    <div class="card task-table" id="sTaskTable"></div>
+  </div>
+  <footer class="footer"><div class="wrap"><span>仅展示教师已发布的任务</span><span class="footer-source"></span></div></footer>
+</section>
+
+<!-- 学生端：答题工作台 -->
+<section class="view" data-view="s-workspace" data-role="student">
+  <div class="ws-head">
+    <div class="wrap">
+      <div class="ws-title">
+        <div class="crumb" id="wsCrumb"><a href="#/s-tasks">课程任务</a></div>
+        <h1 id="wsTitle">请选择一道题目</h1>
+      </div>
+      <div class="ws-meta">
+        <span id="wsStatus"></span>
+        <span class="sep"></span>
+        <a class="btn btn-ghost btn-sm" href="#/s-tasks">返回任务列表 <svg class="ic sm"><use href="#i-chev"/></svg></a>
+      </div>
+    </div>
+  </div>
+
+  <div class="challenge-guard-banner" id="wsChallengeBanner" hidden role="alert"></div>
+
+  <div class="workspace-switch" id="workspaceSwitch" role="group" aria-label="工作台面板">
+    <button type="button" data-workspace-panel="question" aria-controls="workspaceQuestion" aria-pressed="true">题目</button>
+    <button type="button" data-workspace-panel="code" aria-controls="workspaceEditor" aria-pressed="false">代码</button>
+    <button type="button" data-workspace-panel="results" aria-controls="workspaceEditor" aria-pressed="false">运行结果</button>
+    <button type="button" data-workspace-panel="ai" aria-controls="workspaceAi" aria-pressed="false">AI 辅导</button>
+  </div>
+  <div class="ws" id="ws" data-panel="question">
+    <div class="ws-watermark-layer" id="wsWatermarkLayer" aria-hidden="true"></div>
+    <div class="ws-privacy-curtain" id="wsPrivacyCurtain" hidden>
+      <div class="curtain-box">
+        <b>🔒 挑战任务防泄屏保护</b>
+        <span>检测到窗口失去焦点，题面与代码区已自动模糊；返回当前窗口后自动恢复清晰。</span>
+      </div>
+    </div>
+    <!-- 左：题目信息 -->
+    <div class="pane question-pane" id="workspaceQuestion">
+      <div class="tabs" data-tabs="q">
+        <button class="on" data-t="desc"><svg class="ic sm"><use href="#i-book"/></svg>题目</button>
+        <button data-t="lesson"><svg class="ic sm"><use href="#i-layers"/></svg>资料</button>
+        <button data-t="hist"><svg class="ic sm"><use href="#i-history"/></svg>记录</button>
+      </div>
+      <div class="tab-body">
+        <div class="tab-page on" data-p="desc">
+          <div class="q-block">
+            <h4>题目描述</h4>
+            <p id="wsDesc"></p>
+            <div class="sig" id="wsSig"></div>
+          </div>
+          <div class="q-block" id="wsReqBlock">
+            <h4>任务要求</h4>
+            <p id="wsReq"></p>
+          </div>
+          <div class="q-block">
+            <h4>公开测试样例</h4>
+            <div class="case-tabs" id="caseTabs"></div>
+            <div class="case" id="caseBox"></div>
+          </div>
+          <div class="q-block" id="wsRubrics"></div>
+        </div>
+        <div class="tab-page lesson" data-p="lesson" id="wsLesson"></div>
+        <div class="tab-page" data-p="hist" id="wsHist"></div>
+      </div>
+    </div>
+
+    <!-- 中：代码编辑器 -->
+    <div class="pane editor-pane" id="workspaceEditor">
+      <div class="ed-bar">
+        <span class="ed-file"><svg class="ic sm"><use href="#i-file"/></svg>solution.py</span>
+        <span class="ed-saved" id="edSaved">本地草稿自动保存</span>
+        <div class="ed-tools">
+          <button type="button" class="mobile-indent" id="indentCodeBtn">缩进</button>
+          <button id="resetCodeBtn"><svg class="ic sm"><use href="#i-refresh"/></svg>重置模板</button>
+          <button id="aiToggle"><svg class="ic sm"><use href="#i-spark"/></svg>AI 辅导</button>
+        </div>
+      </div>
+      <div class="code-editor-wrap">
+        <div class="code-gutter" id="codeGutter" aria-hidden="true">1</div>
+        <textarea class="code-input" id="codeInput" aria-label="Python 代码" wrap="off" spellcheck="false" autocapitalize="off" autocorrect="off" placeholder="# 在此处编写你的 Python 代码"></textarea>
+      </div>
+      <div class="console">
+        <div class="tabs" data-tabs="con">
+          <button class="on" data-t="run">试运行预览</button>
+          <button data-t="sub">提交与评测结果</button>
+          <span class="spacer"></span>
+          <div class="console-actions">
+            <button class="btn-run" id="runPreviewBtn" type="button"><svg class="ic sm"><use href="#i-play"/></svg>运行样例</button>
+            <button class="btn-submit" id="subBtn" type="button"><svg class="ic sm"><use href="#i-up"/></svg>提交代码</button>
+          </div>
+        </div>
+        <div class="console-body">
+          <div class="tab-page on" data-p="run" id="runOut" aria-live="polite">
+            <div class="idle"><svg class="ic"><use href="#i-cpu"/></svg>点击「运行样例」可在浏览器本地 Python 沙箱预览输出（不计入正式提交）</div>
+          </div>
+          <div class="tab-page" data-p="sub" id="subOut">
+            <div class="steps" id="steps"></div>
+            <div class="sub-result" id="subResult" aria-live="polite"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 右：知识库 AI 辅导 -->
+    <div class="pane ai-pane" id="workspaceAi">
+      <div class="ai-head"><span class="ai-orb"></span><h3>课程知识库辅导</h3><button class="icon-btn" id="aiClose" title="收起"><svg class="ic sm"><use href="#i-x"/></svg></button></div>
+      <div class="kb-bar">
+        <span>知识库</span>
+        <select id="kbSelect"></select>
+      </div>
+      <div class="ai-rule">基于教师上传的课程知识库文档实时答疑（<code>POST /api/knowledge/chat</code>）。</div>
+      <div class="ai-body" id="aiBody" role="log" aria-label="辅导对话"></div>
+      <div class="chips">
+        <button type="button">给我下一步思路提示</button>
+        <button type="button">帮我检查逻辑边界</button>
+        <button type="button">解释相关知识点</button>
+      </div>
+      <div class="ai-privacy-note" id="aiPrivacyNote" hidden>
+        已勾选「附带代码」：本次提问将把题目标题与编辑器中的全部代码一并发送至后端知识库接口（后端可能转发给模型服务）。
+      </div>
+      <div class="ai-input">
+        <textarea id="aiInput" aria-label="辅导问题" placeholder="描述你遇到的问题"></textarea>
+        <label><input type="checkbox" id="aiIncludeCode"> 附带代码</label>
+        <button id="aiSend" type="button" title="发送" aria-label="发送问题"><svg class="ic sm"><use href="#i-up"/></svg></button>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 学生端：评价反馈 -->
+<section class="view" data-view="s-feedback" data-role="student">
+  <div class="wrap" id="sFbContent"></div>
+  <footer class="footer"><div class="wrap"><span>最终成绩与评语以教师复核发布为准</span><span class="footer-source"></span></div></footer>
+</section>
+
+<!-- 学生端：学习情况与 AI 评价（100% 真实统计 + 智慧树风格能力画像） -->
+<section class="view" data-view="s-profile" data-role="student">
+  <div class="wrap">
+    <div class="profile-head">
+      <span class="avatar" id="sProfAvatar"></span>
+      <div><h1 id="sProfName"></h1><p id="sProfSub"></p></div>
+      <button class="btn btn-ghost btn-sm" type="button" id="clearLocalCacheBtn">清除本机草稿与缓存</button>
+    </div>
+    <div id="sAiEvaluationMount" style="margin-bottom:20px"></div>
+    <div class="kpis" id="sProfKpis"></div>
+    <div class="card panel" style="margin-top:20px">
+      <div class="panel-head"><h3>各任务真实完成情况</h3></div>
+      <div id="sProfTaskTable"></div>
+    </div>
+  </div>
+  <footer class="footer"><div class="wrap"><span>全部数据来自当前账号真实提交记录 · 班级均值已脱敏处理</span><span class="footer-source"></span></div></footer>
+</section>
+
+<!-- =========================================================================
+     二、教师端专属视图（仅 teacher 角色可访问）
+     ========================================================================= -->
+
+<!-- 教师端：教学概览 -->
+<section class="view teacher-view" data-view="t-overview" data-role="teacher">
+  <div class="t-hero">
+    <div class="wrap t-hero-inner">
+      <div class="t-hero-top">
+        <span class="t-eyebrow"><i class="t-eyebrow-dot"></i>教师工作台 · 教 / 评一体化</span>
+        <span class="t-course-chip" id="tHeroChip"><svg class="ic sm"><use href="#i-clipboard"/></svg>教师端</span>
+      </div>
+      <div class="t-hero-content">
+        <div>
+          <h1>发布课程任务，<br><span>复核每一次代码提交。</span></h1>
+          <p class="t-hero-copy" id="tHeroCopy">正在同步后端任务与待批改记录…</p>
+        </div>
+        <div class="t-hero-actions">
+          <a class="btn btn-light" href="#/t-reviews">处理待复核 <svg class="ic sm"><use href="#i-arrow"/></svg></a>
+          <a class="btn btn-ghost-dark" href="#/t-portrait"><svg class="ic sm"><use href="#i-spark"/></svg>班级 AI 学情画像</a>
+          <button class="btn btn-ghost-dark" type="button" data-open-question-modal>新建并发布任务</button>
+        </div>
+      </div>
+      <div class="t-hero-stats" id="tHeroStats"></div>
+    </div>
+  </div>
+
+  <div class="wrap t-main">
+    <div class="t-section-heading">
+      <div><h2>待复核队列摘要</h2><p>学生提交代码后进入此队列，可点击右上角刷新同步最新提交并进入复核</p></div>
+      <a class="link" href="#/t-reviews">进入完整复核台 <svg class="ic sm"><use href="#i-arrow"/></svg></a>
+    </div>
+    <div class="card panel" id="tOverviewPending"></div>
+
+    <div class="t-section-heading" style="margin-top:36px">
+      <div><h2>任务管理摘要</h2><p>草稿可编辑后发布，已发布任务会实时同步至学生端</p></div>
+      <a class="link" href="#/t-tasks">管理全部任务 <svg class="ic sm"><use href="#i-arrow"/></svg></a>
+    </div>
+    <div class="t-task-grid" id="tOverviewTasks"></div>
+  </div>
+  <footer class="footer"><div class="wrap"><span>Python 课练 · 教师端</span><span class="footer-source"></span></div></footer>
+</section>
+
+<!-- 教师端：待批改复核 -->
+<section class="view teacher-view" data-view="t-reviews" data-role="teacher">
+  <div class="wrap t-main">
+    <div class="page-head" style="padding-top:36px">
+      <span class="eyebrow">复核学生提交并发布最终成绩</span>
+      <h1>待批改复核</h1>
+      <p>查看学生源码、沙箱测试分与 AI 初评草稿，输入最终成绩与评语发布后，学生端将立即可见。</p>
+    </div>
+    <div class="t-dashboard-grid" id="teacherReviewBoard"></div>
+  </div>
+  <footer class="footer"><div class="wrap"><span>接口：GET /api/questions/reviews/pending · POST /api/questions/reviews/{id}/publish</span><span class="footer-source"></span></div></footer>
+</section>
+
+<!-- 教师端：任务管理 -->
+<section class="view teacher-view" data-view="t-tasks" data-role="teacher">
+  <div class="wrap t-main">
+    <div class="page-head" style="padding-top:36px;display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap">
+      <div>
+        <span class="eyebrow">创建、编辑、发布或关闭任务</span>
+        <h1>任务管理</h1>
+        <p id="tTasksSummary">正在加载题库…</p>
+      </div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <button class="btn btn-dark" type="button" data-open-ai-gen><svg class="ic sm"><use href="#i-spark"/></svg>AI 提示词出题</button>
+        <button class="btn btn-primary" type="button" data-open-question-modal><svg class="ic sm"><use href="#i-plus"/></svg>手动新建任务</button>
+      </div>
+    </div>
+    <div class="card task-table" id="tTaskManageTable"></div>
+  </div>
+  <footer class="footer"><div class="wrap"><span>已发布状态的任务将实时出现在学生端</span><span class="footer-source"></span></div></footer>
+</section>
+
+<!-- 教师端：班级概览 -->
+<section class="view teacher-view" data-view="t-classes" data-role="teacher">
+  <div class="wrap t-main">
+    <div class="page-head" style="padding-top:36px;display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap">
+      <div>
+        <span class="eyebrow">按班级统筹学生提交与复核进度</span>
+        <h1>班级概览</h1>
+        <p id="tClassesSummary">查看各班级人数、待复核数与成员列表</p>
+      </div>
+      <button class="btn btn-primary" type="button" data-open-class-modal><svg class="ic sm"><use href="#i-plus"/></svg>新建班级</button>
+    </div>
+    <div id="tClassesContainer"></div>
+  </div>
+  <footer class="footer"><div class="wrap"><span>教师端班级概览</span><span class="footer-source"></span></div></footer>
+</section>
+
+<!-- 教师端：AI 学情画像（仅教师/管理员可见，学生端不可见） -->
+<section class="view teacher-view" data-view="t-portrait" data-role="teacher">
+  <div class="wrap t-main">
+    <div class="page-head" style="padding-top:36px">
+      <span class="eyebrow">多维掌握度热力 · 隐藏边界失分归因 · 智能预警分层</span>
+      <h1>班级 AI 学情画像</h1>
+      <p>面向授课教师的专属学情诊断与课堂教学决策看板，实时汇总班级真实沙箱评测与复核数据。</p>
+    </div>
+    <div id="tPortraitContainer"></div>
+  </div>
+  <footer class="footer"><div class="wrap"><span>接口：GET /api/analytics/class-portrait（仅教师与管理员权限可访问）</span><span class="footer-source"></span></div></footer>
+</section>
+
+<!-- 教师端：课程知识库 -->
+<section class="view teacher-view" data-view="t-kb" data-role="teacher">
+  <div class="wrap t-main">
+    <div class="page-head" style="padding-top:36px;display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap">
+      <div>
+        <span class="eyebrow">维护学生端 AI 辅导知识源</span>
+        <h1>课程知识库</h1>
+        <p>创建课程知识库并上传讲义文档，供学生端 AI 辅导和 AI 辅助出题检索使用。</p>
+      </div>
+      <button class="btn btn-primary" type="button" data-open-kb-modal><svg class="ic sm"><use href="#i-plus"/></svg>新建知识库</button>
+    </div>
+    <div id="tKbContainer"></div>
+  </div>
+  <footer class="footer"><div class="wrap"><span>接口：/api/knowledge/bases/ · /api/documents/</span><span class="footer-source"></span></div></footer>
+</section>
+
+<!-- =========================================================================
+     三、管理员端专属视图（仅 admin 角色可访问，权限在教师之上）
+     ========================================================================= -->
+
+<!-- 管理员：系统总览 -->
+<section class="view admin-view" data-view="a-overview" data-role="admin">
+  <div class="t-hero admin-hero">
+    <div class="wrap t-hero-inner">
+      <div class="t-hero-top">
+        <span class="t-eyebrow"><i class="t-eyebrow-dot"></i>系统管理员控制台 · 最高权限</span>
+        <span class="t-course-chip" id="aHeroChip"><svg class="ic sm"><use href="#i-shield"/></svg>管理员</span>
+      </div>
+      <div class="t-hero-content">
+        <div>
+          <h1>全局统筹账号、<br><span>任务与教学数据。</span></h1>
+          <p class="t-hero-copy" id="aHeroCopy">管理员权限覆盖教师全部能力，并拥有全站账号创建与角色管理权限。</p>
+        </div>
+        <div class="t-hero-actions">
+          <a class="btn btn-light" href="#/a-users">管理全站用户 <svg class="ic sm"><use href="#i-arrow"/></svg></a>
+          <button class="btn btn-ghost-dark" type="button" data-open-user-modal>新建账号</button>
+          <button class="btn btn-ghost-dark" type="button" data-open-question-modal>新建任务</button>
+        </div>
+      </div>
+      <div class="t-hero-stats" id="aHeroStats"></div>
+    </div>
+  </div>
+
+  <div class="wrap t-main">
+    <div class="home-split">
+      <div class="card panel">
+        <div class="panel-head"><h3>全站用户角色分布</h3><a class="link" href="#/a-users">用户管理 <svg class="ic sm"><use href="#i-arrow"/></svg></a></div>
+        <div id="aRoleBreakdown"></div>
+      </div>
+      <div class="card panel">
+        <div class="panel-head"><h3>待复核提交监管</h3><a class="link" href="#/a-reviews">进入复核监管 <svg class="ic sm"><use href="#i-arrow"/></svg></a></div>
+        <div id="aOverviewPending"></div>
+      </div>
+    </div>
+  </div>
+  <footer class="footer"><div class="wrap"><span>Python 课练 · 系统管理员端</span><span class="footer-source"></span></div></footer>
+</section>
+
+<!-- 管理员：用户管理（管理员专属最高权限） -->
+<section class="view admin-view" data-view="a-users" data-role="admin">
+  <div class="wrap t-main">
+    <div class="page-head" style="padding-top:36px;display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap">
+      <div>
+        <span class="eyebrow">管理员专属权限 · GET / POST /api/users</span>
+        <h1>用户管理</h1>
+        <p id="aUsersSummary">正在加载全站用户…</p>
+      </div>
+      <button class="btn btn-primary" type="button" data-open-user-modal><svg class="ic sm"><use href="#i-plus"/></svg>创建新账号</button>
+    </div>
+    <div class="task-toolbar">
+      <div class="seg" id="aUserRoleSeg">
+        <button class="on" data-ur="all">全部角色</button>
+        <button data-ur="student">学生</button>
+        <button data-ur="teacher">教师</button>
+        <button data-ur="admin">管理员</button>
+      </div>
+      <label class="search"><svg class="ic"><use href="#i-search"/></svg><input id="aUserSearch" placeholder="搜索用户名或 ID"></label>
+    </div>
+    <div class="card data-table-wrap" id="aUsersTable"></div>
+  </div>
+  <footer class="footer"><div class="wrap"><span>仅管理员可查看和创建全站用户账号</span><span class="footer-source"></span></div></footer>
+</section>
+
+<!-- 管理员：全站任务监控（继承并覆盖教师权限） -->
+<section class="view admin-view" data-view="a-tasks" data-role="admin">
+  <div class="wrap t-main">
+    <div class="page-head" style="padding-top:36px;display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap">
+      <div>
+        <span class="eyebrow">全站题目生命周期管理</span>
+        <h1>全站任务监控</h1>
+        <p id="aTasksSummary">正在加载全站题目…</p>
+      </div>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <button class="btn btn-dark" type="button" data-open-ai-gen><svg class="ic sm"><use href="#i-spark"/></svg>AI 提示词出题</button>
+        <button class="btn btn-primary" type="button" data-open-question-modal><svg class="ic sm"><use href="#i-plus"/></svg>手动新建任务</button>
+      </div>
+    </div>
+    <div class="card task-table" id="aTaskManageTable"></div>
+  </div>
+  <footer class="footer"><div class="wrap"><span>管理员可查看、发布、关闭或删除任意任务</span><span class="footer-source"></span></div></footer>
+</section>
+
+<!-- 管理员：班级管理 -->
+<section class="view admin-view" data-view="a-classes" data-role="admin">
+  <div class="wrap t-main">
+    <div class="page-head" style="padding-top:36px;display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap">
+      <div>
+        <span class="eyebrow">全站班级与成员分组管理</span>
+        <h1>班级管理</h1>
+        <p id="aClassesSummary">创建班级、指定授课教师并关联多名学生</p>
+      </div>
+      <button class="btn btn-primary" type="button" data-open-class-modal><svg class="ic sm"><use href="#i-plus"/></svg>新建班级</button>
+    </div>
+    <div id="aClassesContainer"></div>
+  </div>
+  <footer class="footer"><div class="wrap"><span>管理员班级管理</span><span class="footer-source"></span></div></footer>
+</section>
+
+<!-- 管理员：全站 AI 学情画像 -->
+<section class="view admin-view" data-view="a-portrait" data-role="admin">
+  <div class="wrap t-main">
+    <div class="page-head" style="padding-top:36px">
+      <span class="eyebrow">全局学情监控 · 跨班级掌握度与预警监管</span>
+      <h1>全站 AI 学情画像</h1>
+      <p>跨班级查看课程知识模块掌握度、共性错误归因与重点预警学生名单。</p>
+    </div>
+    <div id="aPortraitContainer"></div>
+  </div>
+  <footer class="footer"><div class="wrap"><span>管理员全局 AI 学情画像</span><span class="footer-source"></span></div></footer>
+</section>
+
+<!-- 管理员：复核监管 -->
+<section class="view admin-view" data-view="a-reviews" data-role="admin">
+  <div class="wrap t-main">
+    <div class="page-head" style="padding-top:36px">
+      <span class="eyebrow">管理员复核监管（可直接干预并发布最终成绩）</span>
+      <h1>复核监管</h1>
+      <p>查看全站待复核提交详情，必要时可直接复核并发布最终成绩。</p>
+    </div>
+    <div class="t-dashboard-grid" id="adminReviewBoard"></div>
+  </div>
+  <footer class="footer"><div class="wrap"><span>管理员复核监管</span><span class="footer-source"></span></div></footer>
+</section>
+
+<!-- 管理员：全局知识库管理 -->
+<section class="view admin-view" data-view="a-kb" data-role="admin">
+  <div class="wrap t-main">
+    <div class="page-head" style="padding-top:36px;display:flex;justify-content:space-between;align-items:flex-end;gap:16px;flex-wrap:wrap">
+      <div>
+        <span class="eyebrow">全站知识库与教学资料管理</span>
+        <h1>知识库管理</h1>
+        <p>统一管理课程知识库及上传文档。</p>
+      </div>
+      <button class="btn btn-primary" type="button" data-open-kb-modal><svg class="ic sm"><use href="#i-plus"/></svg>新建知识库</button>
+    </div>
+    <div id="aKbContainer"></div>
+  </div>
+  <footer class="footer"><div class="wrap"><span>管理员知识库管理</span><span class="footer-source"></span></div></footer>
+</section>
+
+</main>
+
+<!-- ===================== 弹窗：新建 / 编辑任务（教师 & 管理员） ===================== -->
+<div class="modal-backdrop" id="questionModal">
+  <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="qModalTitle">
+    <div class="modal-head">
+      <h2 id="qModalTitle">新建课程任务</h2>
+      <button class="icon-btn" type="button" data-close-modal="questionModal" aria-label="关闭"><svg class="ic sm"><use href="#i-x"/></svg></button>
+    </div>
+    <p class="modal-sub">填写题目信息、评分量规与测试样例。选择「创建并立即发布」后学生端即可立即可见。</p>
+
+    <details class="ai-gen-box" id="aiGenBox">
+      <summary><svg class="ic sm"><use href="#i-spark"/></svg> 使用知识库 AI 辅助生成题目草稿</summary>
+      <div class="ai-gen-grid">
+        <div class="field">
+          <label for="aiGenKb">知识库</label>
+          <select id="aiGenKb"></select>
+        </div>
+        <div class="field">
+          <label for="aiGenTopic">出题主题</label>
+          <input id="aiGenTopic" type="text" placeholder="如：列表偶数统计">
+        </div>
+        <div class="field">
+          <label for="aiGenEntry">入口函数（选填）</label>
+          <input id="aiGenEntry" type="text" placeholder="如：count_even">
+        </div>
+        <button class="btn btn-primary btn-sm" type="button" id="aiGenRunBtn">生成草稿</button>
+      </div>
+    </details>
+
+    <div class="modal-err" id="qModalErr"></div>
+    <div class="retry-pub-bar" id="qPublishRetryBar" hidden>
+      <span id="qPublishRetryText"></span>
+      <button class="btn btn-primary btn-sm" type="button" id="qRetryPublishBtn">仅重试发布</button>
+    </div>
+    <form id="questionForm">
+      <input type="hidden" id="qEditId">
+      <div class="form-row-2">
+        <div class="field">
+          <label for="qTitle">任务标题 *</label>
+          <input id="qTitle" type="text" placeholder="例如：统计列表中的偶数" required>
+        </div>
+        <div class="field">
+          <label for="qEntry">入口函数名（选填）</label>
+          <input id="qEntry" type="text" placeholder="例如：count_even">
+        </div>
+      </div>
+      <div class="form-row-2">
+        <div class="field">
+          <label for="qTaskLevel">任务层级 *</label>
+          <select id="qTaskLevel" required>
+            <option value="basic">基础任务（可辅助 AI）</option>
+            <option value="challenge">挑战任务（要求脱机独立完成，禁止 AI 辅助）</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="qInitialStatus">初始状态</label>
+          <select id="qInitialStatus">
+            <option value="published">创建并立即发布（学生立即可见）</option>
+            <option value="draft">仅保存为草稿</option>
+          </select>
+        </div>
+      </div>
+      <div class="form-row-2">
+        <div class="field">
+          <label for="qLang">编程语言</label>
+          <input id="qLang" type="text" value="python" required>
+        </div>
+        <div class="field">
+          <label for="qMaxScore">满分分值 *</label>
+          <input id="qMaxScore" type="number" min="1" max="1000" value="100" required>
+        </div>
+      </div>
+      <div class="field">
+        <label for="qDesc">题目描述 *</label>
+        <textarea id="qDesc" rows="3" placeholder="清晰描述题目背景与输入输出说明" required></textarea>
+      </div>
+      <div class="field">
+        <label for="qReq">任务要求 *</label>
+        <textarea id="qReq" rows="2" placeholder="说明函数签名、边界条件或禁止事项" required></textarea>
+      </div>
+
+      <div class="dyn-section">
+        <div class="dyn-head">
+          <label>测试样例 *（至少 1 项）</label>
+          <button type="button" class="link" id="addCaseRowBtn"><svg class="ic sm"><use href="#i-plus"/></svg>添加样例</button>
+        </div>
+        <div id="qCaseRows" class="dyn-list"></div>
+      </div>
+
+      <div class="dyn-section">
+        <div class="dyn-head">
+          <label>评分量规 *（至少 1 项）</label>
+          <button type="button" class="link" id="addRubricRowBtn"><svg class="ic sm"><use href="#i-plus"/></svg>添加评分项</button>
+        </div>
+        <div id="qRubricRows" class="dyn-list"></div>
+      </div>
+
+      <div class="modal-actions">
+        <button class="btn btn-ghost" type="button" data-close-modal="questionModal">取消</button>
+        <button class="btn btn-primary" type="submit" id="qSubmitBtn">保存任务</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ===================== 弹窗：查看单题所有学生提交 ===================== -->
+<div class="modal-backdrop" id="taskSubsModal">
+  <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="taskSubsTitle">
+    <div class="modal-head">
+      <h2 id="taskSubsTitle">题目提交详情</h2>
+      <button class="icon-btn" type="button" data-close-modal="taskSubsModal" aria-label="关闭"><svg class="ic sm"><use href="#i-x"/></svg></button>
+    </div>
+    <p class="modal-sub" id="taskSubsSub"></p>
+    <div id="taskSubsBody" class="task-subs-body"></div>
+  </div>
+</div>
+
+<!-- ===================== 弹窗：管理员新建账号 ===================== -->
+<div class="modal-backdrop" id="createUserModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="createUserTitle">
+    <div class="modal-head">
+      <h2 id="createUserTitle">创建新用户账号</h2>
+      <button class="icon-btn" type="button" data-close-modal="createUserModal" aria-label="关闭"><svg class="ic sm"><use href="#i-x"/></svg></button>
+    </div>
+    <p class="modal-sub">管理员可创建学生、教师或管理员账号，创建后立即可用于登录。</p>
+    <div class="modal-err" id="createUserErr"></div>
+    <form id="createUserForm" autocomplete="off">
+      <div class="field">
+        <label for="newUsername">用户名 *</label>
+        <input id="newUsername" type="text" placeholder="请输入登录用户名" required>
+      </div>
+      <div class="field">
+        <label for="newUserPassword">初始密码 *</label>
+        <input id="newUserPassword" type="password" placeholder="请输入初始密码" required>
+      </div>
+      <div class="field">
+        <label for="newUserRole">账号角色 *</label>
+        <select id="newUserRole" required>
+          <option value="student">学生 (student)</option>
+          <option value="teacher">教师 (teacher)</option>
+          <option value="admin">管理员 (admin)</option>
+        </select>
+      </div>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" type="button" data-close-modal="createUserModal">取消</button>
+        <button class="btn btn-primary" type="submit" id="createUserSubmitBtn">确认创建</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ===================== 弹窗：新建知识库 ===================== -->
+<div class="modal-backdrop" id="createKbModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="createKbTitle">
+    <div class="modal-head">
+      <h2 id="createKbTitle">新建课程知识库</h2>
+      <button class="icon-btn" type="button" data-close-modal="createKbModal" aria-label="关闭"><svg class="ic sm"><use href="#i-x"/></svg></button>
+    </div>
+    <p class="modal-sub">创建后可上传课程讲义或参考文档，供学生端 AI 辅导检索。</p>
+    <div class="modal-err" id="createKbErr"></div>
+    <form id="createKbForm">
+      <div class="field">
+        <label for="newKbName">知识库名称 *</label>
+        <input id="newKbName" type="text" placeholder="例如：Python 程序设计基础讲义" required>
+      </div>
+      <div class="field">
+        <label for="newKbDesc">说明（选填）</label>
+        <textarea id="newKbDesc" rows="2" placeholder="描述知识库包含的章节或用途"></textarea>
+      </div>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" type="button" data-close-modal="createKbModal">取消</button>
+        <button class="btn btn-primary" type="submit" id="createKbSubmitBtn">创建知识库</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ===================== 弹窗：AI 提示词直接出题（教师 & 管理员） ===================== -->
+<div class="modal-backdrop" id="aiPromptModal">
+  <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="aiPromptTitle">
+    <div class="modal-head">
+      <h2 id="aiPromptTitle">AI 提示词直接出题</h2>
+      <button class="icon-btn" type="button" data-close-modal="aiPromptModal" aria-label="关闭"><svg class="ic sm"><use href="#i-x"/></svg></button>
+    </div>
+    <p class="modal-sub">输入一段完整的出题提示词（如知识点、难度、满分、样例要求），AI 将基于所选知识库直接生成结构化题目草稿，生成后可微调并一键发布。</p>
+    <div class="modal-err" id="aiPromptErr"></div>
+    <form id="aiPromptForm">
+      <div class="form-row-2">
+        <div class="field">
+          <label for="aiPromptKb">关联课程知识库 *</label>
+          <select id="aiPromptKb" required></select>
+        </div>
+        <div class="field">
+          <label for="aiPromptEntry">期望入口函数名（选填）</label>
+          <input id="aiPromptEntry" type="text" placeholder="留空由 AI 自动命名，如 count_even">
+        </div>
+      </div>
+      <div class="field">
+        <label for="aiPromptText">出题提示词 *</label>
+        <textarea id="aiPromptText" rows="5" required placeholder="例如：面向大一 Python 初学者出一道关于列表与循环的中等难度编程题，要求统计列表中满足特定条件的元素个数，满分 20 分，包含 2 个公开测试样例和 2 个边界隐藏样例，并给出清晰的评分量规。"></textarea>
+      </div>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" type="button" data-close-modal="aiPromptModal">取消</button>
+        <button class="btn btn-primary" type="submit" id="aiPromptSubmitBtn"><svg class="ic sm"><use href="#i-spark"/></svg>生成题目草稿</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ===================== 弹窗：新建 / 编辑班级 ===================== -->
+<div class="modal-backdrop" id="classModal">
+  <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="classModalTitle">
+    <div class="modal-head">
+      <h2 id="classModalTitle">新建班级</h2>
+      <button class="icon-btn" type="button" data-close-modal="classModal" aria-label="关闭"><svg class="ic sm"><use href="#i-x"/></svg></button>
+    </div>
+    <p class="modal-sub">一个班级可绑定一名授课教师与多名学生，方便在班级概览与复核队列中按班级筛选。</p>
+    <div class="modal-err" id="classModalErr"></div>
+    <form id="classForm">
+      <input type="hidden" id="classEditId">
+      <div class="form-row-2">
+        <div class="field">
+          <label for="classNameInput">班级名称 *</label>
+          <input id="classNameInput" type="text" placeholder="例如：计科 2401 班" required>
+        </div>
+        <div class="field">
+          <label for="classTermInput">学期（选填）</label>
+          <input id="classTermInput" type="text" placeholder="例如：2026 秋季学期">
+        </div>
+      </div>
+      <div class="field">
+        <label for="classTeacherSelect">授课教师</label>
+        <select id="classTeacherSelect"></select>
+      </div>
+      <div class="field">
+        <label>班级学生成员（可多选）</label>
+        <div id="classStudentChecklist" class="student-checklist"></div>
+      </div>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" type="button" data-close-modal="classModal">取消</button>
+        <button class="btn btn-primary" type="submit" id="classSubmitBtn">保存班级</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ===================== 弹窗：挑战任务拦截 / 切屏违规提示 ===================== -->
+<div class="modal-backdrop" id="submitBlockModal">
+  <div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="submitBlockTitle">
+    <div class="modal-head">
+      <h2 id="submitBlockTitle" style="color:var(--err)">提交已被拦截</h2>
+      <button class="icon-btn" type="button" data-close-modal="submitBlockModal" aria-label="关闭"><svg class="ic sm"><use href="#i-x"/></svg></button>
+    </div>
+    <p class="modal-sub" id="submitBlockMsg" style="color:var(--err);font-weight:600;margin-top:4px"></p>
+    <p class="modal-sub" id="submitBlockHint" style="margin-top:8px"></p>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" type="button" data-close-modal="submitBlockModal">我知道了</button>
+      <button class="btn btn-primary" type="button" id="submitBlockResetBtn" hidden>清空草稿并重新独立作答</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"><svg class="ic sm"><use href="#i-check"/></svg><span></span></div>
+
+<script src="config.js"></script>
+<script src="py-runner.js"></script>
+<script src="api.js?v=20261215-guard.1"></script>
+<script src="analytics-ui.js"></script>
+<script src="app.js?v=20261215-guard.1"></script>
+</body>
+</html>
