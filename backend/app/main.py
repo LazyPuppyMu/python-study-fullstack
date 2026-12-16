@@ -575,7 +575,7 @@ def delete_class(
 
 
 @app.get("/api/knowledge/bases/")
-@app.get("/api/knowledge-bases/")
+@app.get("/api/knowledge-bases/", operation_id="list_knowledge_bases_legacy")
 def list_knowledge_bases(
     _user: User = Depends(get_current_user),
     db: Session = Depends(get_db),

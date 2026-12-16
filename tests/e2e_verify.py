@@ -42,6 +42,15 @@ def run_e2e():
         r_cfg = client.get("/config.js")
         assert r_cfg.status_code == 200 and "__PYKE_CONFIG__" in r_cfg.text
 
+        # 协作方可能通过 OpenAPI 生成客户端，兼容路由也要有唯一的操作标识。
+        spec = client.get("/openapi.json")
+        assert spec.status_code == 200
+        paths = spec.json()["paths"]
+        assert {"/api/knowledge/bases/", "/api/knowledge-bases/"} <= paths.keys()
+        ids = [op["operationId"] for route in paths.values()
+               for op in route.values() if isinstance(op, dict) and "operationId" in op]
+        assert ids and len(ids) == len(set(ids)), "OpenAPI 操作标识重复"
+
         # 2. 管理员登录 + 建新学生 + 班级 CRUD 持久化验证
         r_adm = client.post("/api/auth/login", data={"username": "admin", "password": "admin123"})
         assert r_adm.status_code == 200, r_adm.text
