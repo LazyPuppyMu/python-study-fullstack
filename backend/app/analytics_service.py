@@ -160,18 +160,24 @@ ERROR_CATALOG: dict[str, dict[str, str]] = {
 }
 
 
+MIN_CONFIRMED_FOR_RANK = 3
+
+
 def _compute_student_metrics(
     student: User,
     published_questions: list[Question],
     student_subs: list[Submission],
 ) -> dict[str, Any]:
     total_q = len(published_questions)
+    published_q_ids = {q.id for q in published_questions}
     subs_by_q: dict[int, list[Submission]] = {}
     for s in sorted(student_subs, key=lambda x: (x.created_at, x.id), reverse=True):
         subs_by_q.setdefault(s.question_id, []).append(s)
 
     attempted_q = 0
+    passed_q = 0
     published_scores: list[float] = []
+    archived_published_records: list[dict[str, Any]] = []
     effective_pcts: list[float] = []
     logic_ratios: list[float] = []
     edge_ratios: list[float] = []
@@ -199,25 +205,43 @@ def _compute_student_metrics(
                 "status": "unlearned",
                 "status_label": "未学习",
                 "published": False,
+                "has_pending_resubmission": False,
                 "final_score": None,
                 "ai_score": None,
+                "test_passed": False,
             }
             continue
 
         attempted_q += 1
         latest = q_subs[0]
         oldest = q_subs[-1]
-        eff_pct = round(_effective_score_pct(latest, q_max), 1)
-        effective_pcts.append(eff_pct)
-
-        rev = latest.review
-        is_pub = bool(rev and rev.status == "published" and rev.final_score is not None)
-        if is_pub and rev and rev.final_score is not None:
-            published_scores.append((float(rev.final_score) / max(1.0, q_max)) * 100.0)
-        elif rev and rev.status != "published":
+        latest_pub_sub = next(
+            (s for s in q_subs if s.review and s.review.status == "published" and s.review.final_score is not None),
+            None,
+        )
+        is_pub = latest_pub_sub is not None
+        latest_rev = latest.review
+        has_pending_latest = bool(latest_rev and latest_rev.status != "published")
+        if has_pending_latest and latest_rev:
             pending_review_count += 1
             if latest_pending_review_id is None:
-                latest_pending_review_id = rev.id
+                latest_pending_review_id = latest_rev.id
+
+        test_passed = any(float(s.test_score or 0.0) >= max(1.0, q_max) - 1e-6 for s in q_subs)
+        if test_passed:
+            passed_q += 1
+
+        # 已确认成绩独立保护：有教师确认分时，不被新提交的待审稿覆盖
+        if is_pub and latest_pub_sub and latest_pub_sub.review and latest_pub_sub.review.final_score is not None:
+            pub_pct = (float(latest_pub_sub.review.final_score) / max(1.0, q_max)) * 100.0
+            published_scores.append(pub_pct)
+            eff_pct = round(max(0.0, min(100.0, pub_pct)), 1)
+            anchor_rev = latest_pub_sub.review
+        else:
+            eff_pct = round(_effective_score_pct(latest, q_max), 1)
+            anchor_rev = latest_rev
+
+        effective_pcts.append(eff_pct)
 
         if len(q_subs) > 1:
             multi_attempt_tasks += 1
@@ -227,7 +251,7 @@ def _compute_student_metrics(
             first_try_pass += 1
 
         # 分项评分比例提取（logic / edge / style）
-        crits = _parse_criteria(rev)
+        crits = _parse_criteria(anchor_rev)
         if crits:
             for idx, c in enumerate(crits):
                 c_max = float(c.get("max_score") or 0.0)
@@ -254,7 +278,7 @@ def _compute_student_metrics(
                 error_counts[err_key] = error_counts.get(err_key, 0) + 1
 
         if eff_pct >= 85.0:
-            st, st_lbl = "good", "掌握较好"
+            st, st_lbl = "good", "掌握较好" if is_pub else "待复核"
         elif eff_pct >= 60.0:
             st, st_lbl = "medium", "待巩固"
         else:
@@ -270,9 +294,35 @@ def _compute_student_metrics(
             "status": st,
             "status_label": st_lbl,
             "published": is_pub,
-            "final_score": rev.final_score if is_pub and rev else None,
-            "ai_score": rev.ai_suggested_score if rev else None,
+            "has_pending_resubmission": has_pending_latest,
+            "final_score": latest_pub_sub.review.final_score if (is_pub and latest_pub_sub and latest_pub_sub.review) else None,
+            "ai_score": latest_rev.ai_suggested_score if latest_rev else None,
+            "test_passed": test_passed,
         }
+
+    # 关题/归档保护：即使题目已关闭，历史上教师已确认发布的成绩仍保留并计入已确认均分
+    for qid, q_subs in subs_by_q.items():
+        if qid in published_q_ids:
+            continue
+        arch_pub = next(
+            (s for s in q_subs if s.review and s.review.status == "published" and s.review.final_score is not None),
+            None,
+        )
+        if not arch_pub or not arch_pub.review:
+            continue
+        q_obj = arch_pub.question
+        q_max = float(q_obj.max_score) if (q_obj and q_obj.max_score) else 100.0
+        pub_pct = (float(arch_pub.review.final_score) / max(1.0, q_max)) * 100.0
+        published_scores.append(pub_pct)
+        archived_published_records.append(
+            {
+                "question_id": qid,
+                "title": q_obj.title if q_obj else f"已归档题目 #{qid}",
+                "status": q_obj.status if q_obj else "closed",
+                "final_score": arch_pub.review.final_score,
+                "max_score": q_max,
+            }
+        )
 
     coverage_dim = round((attempted_q / total_q) * 100.0) if total_q else 0
     logic_dim = round(sum(logic_ratios) / len(logic_ratios)) if logic_ratios else 0
@@ -287,6 +337,7 @@ def _compute_student_metrics(
 
     avg_attempted_mastery = round(sum(effective_pcts) / len(effective_pcts), 1) if effective_pcts else 0.0
     avg_published_score = round(sum(published_scores) / len(published_scores), 1) if published_scores else None
+    sufficient_evidence = len(published_scores) >= MIN_CONFIRMED_FOR_RANK
     composite = round(
         coverage_dim * 0.22
         + logic_dim * 0.28
@@ -299,9 +350,13 @@ def _compute_student_metrics(
         "student_id": student.id,
         "username": student.username,
         "attempted_count": attempted_q,
+        "passed_count": passed_q,
         "total_questions": total_q,
         "submission_count": len(student_subs),
         "published_count": len(published_scores),
+        "archived_published_count": len(archived_published_records),
+        "archived_published_records": archived_published_records,
+        "sufficient_evidence": sufficient_evidence,
         "pending_review_count": pending_review_count,
         "latest_pending_review_id": latest_pending_review_id,
         "avg_mastery": avg_attempted_mastery,
@@ -361,10 +416,11 @@ async def build_student_evaluation(
     peer_metrics = [_compute_student_metrics(p, published_qs, subs_by_stu.get(p.id, [])) for p in peers]
     me_m = next(m for m in peer_metrics if m["student_id"] == student.id)
 
-    # 按综合指数计算班级匿名名次
+    # 按综合指数计算班级匿名名次（仅在已确认样本数达标时公开排名）
     sorted_peers = sorted(peer_metrics, key=lambda x: (x["composite_score"], x["avg_mastery"]), reverse=True)
-    my_rank = next((i + 1 for i, m in enumerate(sorted_peers) if m["student_id"] == student.id), 1)
+    raw_rank = next((i + 1 for i, m in enumerate(sorted_peers) if m["student_id"] == student.id), 1)
     peer_cnt = max(1, len(peer_metrics))
+    my_rank = raw_rank if me_m["sufficient_evidence"] else None
 
     def _avg_dim(k: str) -> int:
         return round(sum(m["dimensions"][k] for m in peer_metrics) / peer_cnt)
@@ -378,7 +434,9 @@ async def build_student_evaluation(
     ]
 
     comp = me_m["composite_score"]
-    if comp >= 85:
+    if not me_m["sufficient_evidence"]:
+        grade_level, grade_tone = f"样本不足（已确认 {me_m['published_count']} 题）", "info"
+    elif comp >= 85:
         grade_level, grade_tone = "优秀", "good"
     elif comp >= 70:
         grade_level, grade_tone = "良好", "info"
@@ -478,6 +536,11 @@ async def build_student_evaluation(
         "mastery_overview": {
             "total_points": len(published_qs),
             "attempted_points": me_m["attempted_count"],
+            "passed_points": me_m["passed_count"],
+            "published_count": me_m["published_count"],
+            "pending_review_count": me_m["pending_review_count"],
+            "sufficient_evidence": me_m["sufficient_evidence"],
+            "archived_published_records": me_m["archived_published_records"],
             "average_mastery": round(me_m["avg_mastery"]),
             "avg_published_score": me_m["avg_published_score"],
             "submission_count": me_m["submission_count"],
@@ -528,11 +591,12 @@ async def _synthesize_student_ai_report(
             "建议先从《模块 1 · 表达式与数值计算》或《【入门】累计正整数》入手，在工作台点击「运行样例」体验实时反馈。"
         ]
     else:
-        score_str = f"，教师已确认均分 {me_m['avg_published_score']} 分" if me_m["avg_published_score"] is not None else ""
+        score_str = f"，教师已确认均分 {me_m['avg_published_score']} 分" if me_m["avg_published_score"] is not None else "，暂无教师确认分"
+        rank_str = f"（班级综合排名 {my_rank}/{peer_cnt}）" if my_rank is not None else f"（已确认 {me_m['published_count']} 题，满 {MIN_CONFIRMED_FOR_RANK} 题后启用班级排名）"
         overall = (
-            f"截至当前，你已完成 {att}/{tot} 项课程编程任务（累计提交 {me_m['submission_count']} 次），"
-            f"已练知识点平均掌握度 {round(me_m['avg_mastery'])}%{score_str}，"
-            f"综合学情指数 {me_m['composite_score']} 分（班级综合排名 {my_rank}/{peer_cnt}）。"
+            f"截至当前，你已尝试 {att}/{tot} 项课程编程任务（机测通过 {me_m['passed_count']} 项、教师已确认 {me_m['published_count']} 项、待复核 {me_m['pending_review_count']} 项，累计提交 {me_m['submission_count']} 次），"
+            f"练习过程平均掌握度 {round(me_m['avg_mastery'])}%{score_str}，"
+            f"综合学情参考指数 {me_m['composite_score']} 分{rank_str}。"
         )
         issues = []
         for err_key, cnt in active_errs[:2]:
@@ -756,6 +820,8 @@ async def build_class_portrait(
         if att == 0 or m["composite_score"] < 55 or m["avg_mastery"] < 60:
             tier, tier_label = "red", "重点预警"
             risk_student_count += 1
+        elif not m["sufficient_evidence"]:
+            tier, tier_label = "yellow", f"样本不足（已确认 {m['published_count']} 题）"
         elif m["composite_score"] < 78 or m["dimensions"]["edge"] < 72:
             tier, tier_label = "yellow", "待巩固"
             risk_student_count += 1

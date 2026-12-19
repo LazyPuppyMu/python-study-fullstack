@@ -21,6 +21,7 @@ from .models import (
 ASSETS_DIR = Path(__file__).resolve().parent / "seed_assets"
 KB_DOCS_DIR = ASSETS_DIR / "kb-docs"
 EXTRA_QUESTIONS_FILE = ASSETS_DIR / "extra_questions.json"
+EXTRA_HIDDEN_CASES_FILE = ASSETS_DIR / "extra_hidden_cases.json"
 
 
 def format_positional_args_for_runner(raw_args: list) -> str:
@@ -176,6 +177,12 @@ def _load_extra_questions() -> list[dict]:
     return json.loads(EXTRA_QUESTIONS_FILE.read_text(encoding="utf-8"))
 
 
+def _load_extra_hidden_cases() -> dict[str, list[dict]]:
+    if not EXTRA_HIDDEN_CASES_FILE.is_file():
+        return {}
+    return json.loads(EXTRA_HIDDEN_CASES_FILE.read_text(encoding="utf-8"))
+
+
 def ensure_seed_data(db: Session) -> None:
     """幂等初始化演示账号、示范班级、5 份默认课程讲义以及 17 道（8 道新题 + 9 道经典题）编程任务。"""
     existing = db.scalar(select(User.id).limit(1))
@@ -219,6 +226,8 @@ def ensure_seed_data(db: Session) -> None:
             )
         )
 
+    extra_hidden_map = _load_extra_hidden_cases()
+
     # 先导入 extra_questions.json 中的 8 道分级题目（便于直接验证 Q1 sum_positive 及多参数题）
     for eq in _load_extra_questions():
         q = Question(
@@ -236,7 +245,8 @@ def ensure_seed_data(db: Session) -> None:
         db.add(q)
         db.flush()
 
-        for idx, tc in enumerate(eq.get("test_cases", [])):
+        base_cases = eq.get("test_cases", [])
+        for idx, tc in enumerate(base_cases):
             db.add(
                 QuestionTestCase(
                     question_id=q.id,
@@ -245,6 +255,17 @@ def ensure_seed_data(db: Session) -> None:
                     expected_output=json.dumps(tc.get("expected_output"), ensure_ascii=False),
                     is_hidden=bool(tc.get("is_hidden", False)),
                     sort_order=idx,
+                )
+            )
+        for offset, extra_tc in enumerate(extra_hidden_map.get(q.entry_point, [])):
+            db.add(
+                QuestionTestCase(
+                    question_id=q.id,
+                    description=extra_tc.get("description", f"补充检验 {offset + 1}"),
+                    input_data=str(extra_tc.get("input_data", "")),
+                    expected_output=str(extra_tc.get("expected_output", "")),
+                    is_hidden=bool(extra_tc.get("is_hidden", True)),
+                    sort_order=len(base_cases) + offset,
                 )
             )
 
@@ -290,6 +311,17 @@ def ensure_seed_data(db: Session) -> None:
                     expected_output=json.dumps(exp, ensure_ascii=False),
                     is_hidden=hidden,
                     sort_order=idx,
+                )
+            )
+        for offset, extra_tc in enumerate(extra_hidden_map.get(q.entry_point, [])):
+            db.add(
+                QuestionTestCase(
+                    question_id=q.id,
+                    description=extra_tc.get("description", f"补充检验 {offset + 1}"),
+                    input_data=str(extra_tc.get("input_data", "")),
+                    expected_output=str(extra_tc.get("expected_output", "")),
+                    is_hidden=bool(extra_tc.get("is_hidden", True)),
+                    sort_order=len(q_data["cases"]) + offset,
                 )
             )
 

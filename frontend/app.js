@@ -806,8 +806,8 @@ function taskLevelBadge(level) {
 
 function usedAiBadge(usedAi) {
   return usedAi
-    ? '<span class="ai-used-badge used" title="过程性评价标记：本次提交前使用过 AI 辅助或触发切屏标记">使用过 AI 辅助</span>'
-    : '<span class="ai-used-badge solo" title="过程性评价标记：未使用 AI 辅助">独立完成</span>';
+    ? '<span class="ai-used-badge used" title="过程性记录：本次提交前在站内使用过 AI 辅导">使用过站内 AI 辅导</span>'
+    : '<span class="ai-used-badge solo" title="过程性记录：未观察到站内 AI 辅导记录（仅表示站内未求助，不作为独立完成证明）">未观察到站内求助</span>';
 }
 
 function clearDraft(taskId) {
@@ -962,24 +962,15 @@ function renderChallengeGuardBanner(task) {
   }
   const tid = String(task.id);
   const count = tabSwitchCountByTask.get(tid) || 0;
-  const violated = count >= TAB_SWITCH_THRESHOLD || Boolean(usedAiByTask.get(tid));
+  const hasNotice = count >= TAB_SWITCH_THRESHOLD;
   banner.hidden = false;
-  banner.classList.toggle('violated', violated);
-  if (violated) {
-    banner.innerHTML = `
-      <span>🔒 检测到切屏已达 ${count} 次上限（阈值 ${TAB_SWITCH_THRESHOLD} 次）：已清空本题本地草稿并标记异常，直接提交将被系统拦截。</span>
-      <span class="challenge-guard-meta">
-        <span class="challenge-guard-pill">切屏 ${count} / ${TAB_SWITCH_THRESHOLD}</span>
-        <button type="button" class="btn btn-danger btn-sm" data-reset-challenge-attempt>清空草稿并重新独立作答</button>
-      </span>`;
-  } else {
-    banner.innerHTML = `
-      <span>🔒 挑战任务：请脱机独立完成，禁止使用 AI 辅助</span>
-      <span class="challenge-guard-meta">
-        <span class="challenge-guard-pill">切屏监测 ${count} / ${TAB_SWITCH_THRESHOLD} 次</span>
-        <span>达到 ${TAB_SWITCH_THRESHOLD} 次将自动清空本地草稿并需重新编辑</span>
-      </span>`;
-  }
+  banner.classList.toggle('violated', hasNotice);
+  banner.innerHTML = `
+    <span>🔒 挑战任务：请尽量在当前窗口作答（已关闭站内 AI 辅导；窗口离开仅记录供教师复核，不会清空本地草稿）</span>
+    <span class="challenge-guard-meta">
+      <span class="challenge-guard-pill">窗口离开记录 ${count} 次</span>
+      ${hasNotice ? '<span>已记录过程提示，草稿已保留</span>' : '<span>本地草稿自动保存，断网可恢复</span>'}
+    </span>`;
 }
 
 function applyWorkspaceTaskLevel(task) {
@@ -2056,6 +2047,31 @@ function openClassModal(editClassId = null) {
   openModal('classModal');
 }
 
+function getEnrichedPendingReviews() {
+  return state.pendingReviews.map(r => {
+    const maxScore = resolveReviewMaxScore(r);
+    const tierInfo = PlatformApi.classifyReviewTier(r, maxScore);
+    return { ...r, maxScore, tierInfo };
+  });
+}
+
+function getVisiblePendingReviews(enriched = getEnrichedPendingReviews()) {
+  return PlatformApi.filterPendingReviews(enriched, {
+    tierFilter: state.reviewTierFilter,
+    classFilter: state.reviewClassFilter,
+    search: state.reviewSearch,
+    getClassIds: getReviewClassIds,
+    resolveMaxScore: resolveReviewMaxScore,
+  });
+}
+
+function pruneBatchSelection(visibleReviews) {
+  const visibleIdSet = new Set((visibleReviews || []).map(r => String(r.reviewId)));
+  for (const id of [...state.selectedBatchReviews]) {
+    if (!visibleIdSet.has(String(id))) state.selectedBatchReviews.delete(id);
+  }
+}
+
 function renderReviewBoard(containerSel) {
   const root = $(containerSel);
   if (!root) return;
@@ -2066,11 +2082,7 @@ function renderReviewBoard(containerSel) {
     return;
   }
 
-  const enriched = state.pendingReviews.map(r => {
-    const maxScore = resolveReviewMaxScore(r);
-    const tierInfo = PlatformApi.classifyReviewTier(r, maxScore);
-    return { ...r, maxScore, tierInfo };
-  });
+  const enriched = getEnrichedPendingReviews();
 
   const counts = {
     all: enriched.length,
@@ -2079,13 +2091,9 @@ function renderReviewBoard(containerSel) {
     red: enriched.filter(r => r.tierInfo.tier === 'red').length,
   };
 
-  const term = state.reviewSearch.trim().toLowerCase();
-  const visible = enriched.filter(r => {
-    const matchTier = state.reviewTierFilter === 'all' || r.tierInfo.tier === state.reviewTierFilter;
-    const matchClass = state.reviewClassFilter === 'all' || getReviewClassIds(r).includes(String(state.reviewClassFilter));
-    const matchText = !term || `${r.studentName} ${r.questionTitle} ${r.reviewId} ${r.submissionId}`.toLowerCase().includes(term);
-    return matchTier && matchClass && matchText;
-  });
+  const visible = getVisiblePendingReviews(enriched);
+  pruneBatchSelection(visible);
+  const visibleGreenCount = PlatformApi.selectGreenReviewIds(visible, resolveReviewMaxScore).length;
 
   if (visible.length && !visible.some(r => String(r.reviewId) === String(state.selectedReviewId))) {
     state.selectedReviewId = visible[0].reviewId;
@@ -2132,7 +2140,7 @@ function renderReviewBoard(containerSel) {
         <div class="batch-bar">
           <span>已勾选 <b>${selectedCount}</b> 份提交</span>
           <div class="batch-bar-actions">
-            <button class="btn btn-ghost btn-sm" type="button" data-select-all-green>勾选全部绿灯 (${counts.green})</button>
+            <button class="btn btn-ghost btn-sm" type="button" data-select-all-green>勾选筛选内绿灯 (${visibleGreenCount})</button>
             ${selectedCount ? `<button class="btn btn-ghost btn-sm" type="button" data-clear-batch-sel>清空勾选</button>` : ''}
             <button class="btn btn-primary btn-sm" type="button" data-batch-publish-reviews ${selectedCount && !state.batchPublishing ? '' : 'disabled'}>
               ${state.batchPublishing ? '批量发布中…' : `一键批量采纳 AI 建议并发布 (${selectedCount})`}
@@ -2175,13 +2183,9 @@ function renderReviewBoard(containerSel) {
   let searchComposing = false;
   const searchInput = $('.review-search-input', root);
   const applyReviewSearchFilter = () => {
-    const q = state.reviewSearch.trim().toLowerCase();
-    const filtered = enriched.filter(r => {
-      const matchTier = state.reviewTierFilter === 'all' || r.tierInfo.tier === state.reviewTierFilter;
-      const matchClass = state.reviewClassFilter === 'all' || getReviewClassIds(r).includes(String(state.reviewClassFilter));
-      const matchText = !q || `${r.studentName} ${r.questionTitle} ${r.reviewId} ${r.submissionId}`.toLowerCase().includes(q);
-      return matchTier && matchClass && matchText;
-    });
+    const filtered = getVisiblePendingReviews(enriched);
+    pruneBatchSelection(filtered);
+    const filteredGreenCount = PlatformApi.selectGreenReviewIds(filtered, resolveReviewMaxScore).length;
     const badge = $('.t-count-badge', root);
     if (badge) badge.textContent = `${filtered.length} 份`;
     const listBody = $('.review-list-body', root);
@@ -2194,7 +2198,7 @@ function renderReviewBoard(containerSel) {
       <div class="batch-bar">
         <span>已勾选 <b>${selCnt}</b> 份提交</span>
         <div class="batch-bar-actions">
-          <button class="btn btn-ghost btn-sm" type="button" data-select-all-green>勾选全部绿灯 (${counts.green})</button>
+          <button class="btn btn-ghost btn-sm" type="button" data-select-all-green>勾选筛选内绿灯 (${filteredGreenCount})</button>
           ${selCnt ? `<button class="btn btn-ghost btn-sm" type="button" data-clear-batch-sel>清空勾选</button>` : ''}
           <button class="btn btn-primary btn-sm" type="button" data-batch-publish-reviews ${selCnt && !state.batchPublishing ? '' : 'disabled'}>
             ${state.batchPublishing ? '批量发布中…' : `一键批量采纳 AI 建议并发布 (${selCnt})`}
@@ -2892,20 +2896,8 @@ function saveEditorDraft() {
       const bm = getOrCreateBehavior(tid);
       bm.burstCount += 1;
       bm.anomalyNotes.push(burst.reason);
-      usedAiByTask.set(tid, true);
-
-      if (task.taskLevel === 'challenge') {
-        clearTaskDraftAndResetEditor(task);
-        renderChallengeGuardBanner(task);
-        showSubmitBlockModal({
-          title: '检测到答题框代码异常突增',
-          message: `检测到非手动输入异常（${burst.reason}），挑战任务已自动清空本题本地草稿并重置为初始模板！`,
-          hint: '请独立逐行编写代码；点击下方「清空草稿并重新独立作答」可重置异常状态后重新作答。',
-          showReset: true,
-        });
-        return;
-      }
-      toast(`检测到短时大量代码输入（${burst.reason}），已记录至过程性评价`);
+      // 仅记录过程遥测供教师复核，不自动清空学生草稿、不污染站内 AI 辅导标记
+      toast(`检测到短时大量代码变动（${burst.reason}），已记入过程复核日志（草稿已保留）`);
     }
     lastSafeCodeByTask.set(tid, nextCode);
   }
@@ -3204,7 +3196,7 @@ $('#subBtn')?.addEventListener('click', async () => {
   }
 });
 
-// 学生端 AI 辅导与切屏检测（阈值 2 次：挑战任务达到 2 次自动清空本地草稿并标记 used_ai=true）
+// 学生端 AI 辅导与窗口离开记录（仅记录次数供复核，绝不自动清空本地草稿或修改 used_ai 标记）
 const ws = $('#ws');
 const setAI = on => {
   if (on && getCurrentTask()?.taskLevel === 'challenge') return;
@@ -3226,22 +3218,8 @@ function handleStudentTabSwitch() {
   tabSwitchCountByTask.set(tid, nextCount);
 
   if (task.taskLevel === 'challenge') {
-    if (nextCount < TAB_SWITCH_THRESHOLD) {
-      renderChallengeGuardBanner(task);
-      toast(`检测到切屏（${nextCount}/${TAB_SWITCH_THRESHOLD}），挑战任务请保持在当前窗口独立作答；再次切屏将清空本地草稿`);
-    } else {
-      usedAiByTask.set(tid, true);
-      clearTaskDraftAndResetEditor(task);
-      renderChallengeGuardBanner(task);
-      showSubmitBlockModal({
-        title: `切屏已达 ${TAB_SWITCH_THRESHOLD} 次上限`,
-        message: '挑战任务要求脱机独立完成，系统已自动清空本题本地草稿并标记异常！',
-        hint: '若直接提交将被后端拦截；请保持在当前窗口内，点击下方「清空草稿并重新独立作答」重置计数后重新编写。',
-        showReset: true,
-      });
-    }
-  } else if (nextCount >= TAB_SWITCH_THRESHOLD) {
-    usedAiByTask.set(tid, true);
+    renderChallengeGuardBanner(task);
+    toast(`已记录窗口离开（第 ${nextCount} 次，草稿已自动保留）`);
   }
 }
 
@@ -3439,9 +3417,10 @@ document.addEventListener('click', async e => {
     return;
   }
   if (e.target.closest('[data-select-all-green]')) {
-    for (const r of state.pendingReviews) {
-      const tier = PlatformApi.classifyReviewTier(r, resolveReviewMaxScore(r)).tier;
-      if (tier === 'green') state.selectedBatchReviews.add(String(r.reviewId));
+    const visible = getVisiblePendingReviews();
+    state.selectedBatchReviews.clear();
+    for (const id of PlatformApi.selectGreenReviewIds(visible, resolveReviewMaxScore)) {
+      state.selectedBatchReviews.add(String(id));
     }
     renderReviewBoard(state.user?.role === 'admin' ? '#adminReviewBoard' : '#teacherReviewBoard');
     return;
@@ -3457,9 +3436,29 @@ document.addEventListener('click', async e => {
     return;
   }
   if (e.target.closest('[data-batch-publish-reviews]')) {
-    const ids = [...state.selectedBatchReviews];
-    if (!ids.length || state.batchPublishing) return;
-    if (!confirm(`确认按 AI 建议分与评语一键批量发布已勾选的 ${ids.length} 份待复核提交吗？`)) return;
+    const visible = getVisiblePendingReviews();
+    pruneBatchSelection(visible);
+    const selectedItems = visible.filter(r => state.selectedBatchReviews.has(String(r.reviewId)));
+    if (!selectedItems.length || state.batchPublishing) return;
+
+    const classLabel = state.reviewClassFilter === 'all'
+      ? '全部授课班级'
+      : (state.classes.find(c => String(c.id) === String(state.reviewClassFilter))?.name || `班级 #${state.reviewClassFilter}`);
+    const uniqueStudents = new Set(selectedItems.map(r => String(r.studentId || r.studentName))).size;
+    const uniqueQuestions = [...new Set(selectedItems.map(r => r.questionTitle))];
+    const qSummary = uniqueQuestions.length <= 2
+      ? uniqueQuestions.join('、')
+      : `${uniqueQuestions.slice(0, 2).join('、')} 等 ${uniqueQuestions.length} 题`;
+    const previewMsg = [
+      '请核对本次批量发布范围（仅针对当前筛选内勾选记录）：',
+      `- 班级范围：${classLabel}`,
+      `- 涉及题目：${qSummary}`,
+      `- 涉及学生：${uniqueStudents} 人（共 ${selectedItems.length} 份最终提交）`,
+      '',
+      '确认按 AI 建议分与评语发布吗？',
+    ].join('\n');
+    if (!confirm(previewMsg)) return;
+
     const epoch = sessionEpoch;
     const uid = state.user?.id;
     state.batchPublishing = true;
@@ -3467,12 +3466,12 @@ document.addEventListener('click', async e => {
     const boardSel = state.user?.role === 'admin' ? '#adminReviewBoard' : '#teacherReviewBoard';
     renderReviewBoard(boardSel);
 
-    let okCount = 0;
+    const payloadItems = [];
     const failedItems = [];
-    for (const rid of ids) {
-      if (!isSessionAlive(epoch, uid)) break;
-      const r = state.pendingReviews.find(item => String(item.reviewId) === String(rid));
-      if (!r) continue;
+    const itemById = new Map();
+    for (const r of selectedItems) {
+      const rid = String(r.reviewId);
+      itemById.set(rid, r);
       const maxScore = resolveReviewMaxScore(r);
       const rawScore = r.aiTotalScore ?? r.testScore;
       if (rawScore === null || rawScore === undefined) {
@@ -3481,15 +3480,33 @@ document.addEventListener('click', async e => {
       }
       const score = Math.max(0, Math.min(maxScore, Math.round(rawScore)));
       const fb = (r.aiFeedback || '代码通过自动测试与初评复核，确认通过。').trim();
+      payloadItems.push({ reviewId: r.reviewId, finalScore: score, teacherFeedback: fb });
+    }
+
+    let okCount = 0;
+    if (payloadItems.length && isSessionAlive(epoch, uid)) {
       try {
-        await PlatformApi.publishReview(rid, { finalScore: score, teacherFeedback: fb });
-        if (!isSessionAlive(epoch, uid)) break;
-        state.selectedBatchReviews.delete(String(rid));
-        state.reviewDetails.delete(String(rid));
-        state.reviewDrafts.delete(String(rid));
-        okCount++;
+        const resp = await PlatformApi.batchPublishReviews(payloadItems, {
+          expectedClassId: state.reviewClassFilter !== 'all' ? state.reviewClassFilter : null,
+        });
+        if (!isSessionAlive(epoch, uid)) return;
+        for (const res of (resp?.results || [])) {
+          const rid = String(res.review_id);
+          const item = itemById.get(rid);
+          if (res.ok) {
+            state.selectedBatchReviews.delete(rid);
+            state.reviewDetails.delete(rid);
+            state.reviewDrafts.delete(rid);
+            okCount++;
+          } else {
+            failedItems.push({ reviewId: rid, studentName: item?.studentName || '学生', error: res.error || '发布失败' });
+          }
+        }
       } catch (pubErr) {
-        failedItems.push({ reviewId: rid, studentName: r.studentName, error: pubErr?.message || '发布请求失败' });
+        for (const it of payloadItems) {
+          const rid = String(it.reviewId);
+          failedItems.push({ reviewId: rid, studentName: itemById.get(rid)?.studentName || '学生', error: pubErr?.message || '批量发布请求失败' });
+        }
       }
     }
     if (!isSessionAlive(epoch, uid)) return;

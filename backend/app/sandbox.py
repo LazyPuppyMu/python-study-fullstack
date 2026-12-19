@@ -54,6 +54,7 @@ RUNNER_SCRIPT = r'''
 import ast
 import builtins
 import contextlib
+import copy
 import io
 import json
 import sys
@@ -100,38 +101,65 @@ def _parse_val(raw):
     except Exception:
         return s
 
-def _invoke_entry(fn, raw_input):
+def _parse_call_args(raw_input):
     if raw_input is None or (isinstance(raw_input, str) and raw_input.strip() == ""):
-        return fn()
+        return []
     if isinstance(raw_input, str):
         s = raw_input.strip()
         try:
             arr = json.loads("[" + s + "]")
-            if len(arr) > 1:
-                return fn(*arr)
-            if len(arr) == 1:
-                return fn(arr[0])
+            if len(arr) >= 1:
+                return list(arr)
         except Exception:
             pass
         try:
             tup = ast.literal_eval("(" + s + ",)")
-            if isinstance(tup, tuple) and len(tup) > 1:
-                return fn(*tup)
+            if isinstance(tup, tuple) and len(tup) >= 1:
+                return list(tup)
         except Exception:
             pass
-    return fn(_parse_val(raw_input))
+    return [_parse_val(raw_input)]
 
-def _equal(actual, expected_raw):
-    if expected_raw is None or (isinstance(expected_raw, str) and expected_raw.strip() == ""):
+def _invoke_entry(fn, raw_input):
+    args = _parse_call_args(raw_input)
+    snapshot = copy.deepcopy(args)
+    ret = fn(*args)
+    mutated = args != snapshot
+    return ret, mutated
+
+def _is_missing_expected(expected_raw):
+    if expected_raw is None:
         return True
+    if isinstance(expected_raw, str) and expected_raw.strip() == "":
+        return True
+    return False
+
+def _strict_equal_values(actual, exp):
+    if isinstance(actual, bool) != isinstance(exp, bool):
+        return False
+    if isinstance(actual, (int, float)) and isinstance(exp, (int, float)):
+        return actual == exp
+    if type(actual) is not type(exp):
+        if isinstance(actual, list) and isinstance(exp, list):
+            return len(actual) == len(exp) and all(_strict_equal_values(a, b) for a, b in zip(actual, exp))
+        return False
+    if isinstance(actual, list):
+        return len(actual) == len(exp) and all(_strict_equal_values(a, b) for a, b in zip(actual, exp))
+    if isinstance(actual, dict):
+        return set(actual.keys()) == set(exp.keys()) and all(_strict_equal_values(actual[k], exp[k]) for k in actual)
+    return actual == exp
+
+def _equal(actual, expected_raw, strict_types=True):
+    if _is_missing_expected(expected_raw):
+        return False
     exp = _parse_val(expected_raw)
+    if strict_types:
+        return _strict_equal_values(actual, exp)
     if isinstance(actual, bool) != isinstance(exp, bool):
         return False
     if actual == exp:
         return True
-    if actual is not None and not isinstance(actual, bool) and str(actual).strip() == str(expected_raw).strip():
-        return True
-    return False
+    return isinstance(actual, str) and isinstance(expected_raw, str) and actual.strip() == expected_raw.strip()
 
 def _read_payload(p):
     with _orig_open(p, "r", encoding="utf-8") as f:
@@ -155,6 +183,18 @@ def main():
         is_hidden = bool(c.get("is_hidden", False))
         stdout_buf = io.StringIO()
         ns = {"__builtins__": safe_builtins, "__name__": "__main__"}
+        if _is_missing_expected(raw_exp):
+            results.append({
+                "label": label,
+                "hidden": is_hidden,
+                "passed": False,
+                "actual": "",
+                "expected": "",
+                "returned_none_with_print": False,
+                "config_error": True,
+                "error": "测试用例缺少期望输出配置",
+            })
+            continue
         try:
             if entry:
                 with contextlib.redirect_stdout(stdout_buf):
@@ -172,16 +212,19 @@ def main():
                     })
                     continue
                 with contextlib.redirect_stdout(stdout_buf):
-                    ret = _invoke_entry(fn, raw_in)
+                    ret, mutated_input = _invoke_entry(fn, raw_in)
                 out_text = stdout_buf.getvalue().rstrip("\r\n")
-                # 严格按函数 return 返回值判题；只 print 不 return 一律按 None 比较
+                # 严格按函数 return 返回值判题；只 print 不 return 一律按 None 比较；禁止原地修改入参
                 actual_val = ret
                 actual_str = repr(ret) if isinstance(ret, str) else str(ret)
-                passed = _equal(actual_val, raw_exp)
-                none_with_print = (not passed) and (ret is None) and (out_text != "")
+                val_matched = _equal(actual_val, raw_exp, strict_types=True)
+                passed = bool(val_matched) and (not mutated_input)
+                none_with_print = (not val_matched) and (ret is None) and (out_text != "")
                 err_msg = ""
                 if none_with_print:
                     err_msg = "函数返回了 None（仅检测到 print 输出，请改用 return 返回结果）"
+                elif mutated_input:
+                    err_msg = "禁止原地修改输入参数，请复制后再处理"
                 results.append({
                     "label": label,
                     "hidden": is_hidden,
@@ -189,6 +232,7 @@ def main():
                     "actual": actual_str[:300],
                     "expected": str(raw_exp)[:300],
                     "returned_none_with_print": none_with_print,
+                    "mutated_input": mutated_input,
                     "error": err_msg,
                 })
             else:
@@ -200,7 +244,7 @@ def main():
                 finally:
                     sys.stdin = old_stdin
                 out = stdout_buf.getvalue().rstrip("\r\n")
-                passed = _equal(out, raw_exp)
+                passed = _equal(out, raw_exp, strict_types=False)
                 results.append({
                     "label": label,
                     "hidden": is_hidden,
@@ -285,11 +329,12 @@ def run_python_sandbox(
     hid_total = total - pub_total
     if total == 0:
         return SandboxResult(
-            score=max_score,
+            score=0.0,
             passed_count=0,
             total_count=0,
-            log="未配置测试用例，跳过自动沙箱评测。",
-            status="passed",
+            log="沙箱状态：config_error | 题目未配置有效测试用例，禁止自动给满分。",
+            status="config_error",
+            security_warning="题目未配置有效测试用例",
         )
 
     err_kind, fatal_err, sec_warn = _static_check(code, entry_point)
@@ -380,19 +425,27 @@ def run_python_sandbox(
     pub_passed = sum(1 for r in results if not r.get("hidden") and r.get("passed"))
     hid_passed = sum(1 for r in results if r.get("hidden") and r.get("passed"))
     any_none_print = any(r.get("returned_none_with_print") for r in results)
+    any_config_err = any(r.get("config_error") for r in results)
 
-    if passed_count == total:
+    if any_config_err:
+        st = "config_error"
+        score = 0.0
+        sec_warn = sec_warn or "测试用例缺少有效期望输出配置"
+    elif passed_count == total:
         st = "passed"
+        score = round((passed_count / total) * max_score, 1)
     elif passed_count > 0:
         st = "partial"
+        score = round((passed_count / total) * max_score, 1)
     elif any_none_print:
         st = "return_error"
+        score = 0.0
     elif any(r.get("error") for r in results):
         st = "runtime_error"
+        score = 0.0
     else:
         st = "failed"
-
-    score = round((passed_count / total) * max_score, 1)
+        score = 0.0
     lines = [
         f"沙箱状态：{st} | 公开样例 {pub_passed}/{pub_total} · 隐藏用例 {hid_passed}/{hid_total}（折合 {score}/{max_score:g} 分）"
     ]

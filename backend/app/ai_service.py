@@ -64,6 +64,27 @@ def _fallback_evaluate(
     has_injection = _detect_prompt_injection(code)
     injection_note = "检测到代码注释中含有试图干预评分的指令文本，已按待评代码忽略其指令并依据实测结果客观评分。" if has_injection else ""
 
+    # 0. 测试配置缺失：禁止给满分，明确标记系统配置异常
+    if sandbox.status == "config_error":
+        criterion_scores = [
+            {
+                "criterion": r.get("criterion", "评分项"),
+                "score": 0.0,
+                "max_score": float(r.get("score") or 0),
+                "comment": "题目缺少有效测试用例或期望输出，暂不自动计分",
+            }
+            for r in rubrics
+        ]
+        return {
+            "ai_suggested_score": 0.0,
+            "criterion_scores": criterion_scores,
+            "ai_logic_analysis": "【规则初评】当前题目测试用例配置不完整（缺少用例或期望输出），系统已拒绝自动给分。",
+            "ai_issues": "系统配置异常：题目缺少有效测试用例或期望输出，请教师完善测试后复核。",
+            "ai_feedback": "本题测试用例配置待教师补全，本次提交不自动计分，请等待教师核对。",
+            "warning_message": sandbox.security_warning or "题目测试用例配置不完整",
+            "eval_source": "rule",
+        }
+
     # 1. 语法错误、超时、安全拒绝：初评严格记 0 分并保留沙箱失败事实
     if sandbox.status in {"syntax_error", "timeout", "security_denied"}:
         criterion_scores = [
@@ -97,12 +118,13 @@ def _fallback_evaluate(
             "ai_issues": issues,
             "ai_feedback": feedback,
             "warning_message": sandbox.security_warning,
+            "eval_source": "rule",
         }
 
     # 2. 只 print 未 return 的返回值错误（Case 08）
     if sandbox.status == "return_error" or sandbox.return_none_with_print:
-        has_pos_filter = bool(re.search(r">\s*0", code))
-        logic_credit = 0.35 if has_pos_filter else 0.15
+        has_body = len([ln for ln in code.splitlines() if ln.strip() and not ln.strip().startswith("#")]) >= 2
+        logic_credit = 0.35 if has_body else 0.15
         criterion_scores = []
         total_ai = 0.0
         for r in rubrics:
@@ -110,7 +132,7 @@ def _fallback_evaluate(
             r_type = (r.get("type") or "logic").lower()
             if r_type == "logic":
                 earned = round(r_max * logic_credit, 1)
-                cmt = "正数筛选与求和思路正确，但未用 return 返回结果导致用例全部失败"
+                cmt = "检测到已有计算与打印过程，但未用 return 返回结果导致用例全部失败"
             elif r_type == "style":
                 earned = round(r_max * 0.5, 1)
                 cmt = "未遵循函数签名直接 return 结果的规范"
@@ -124,13 +146,13 @@ def _fallback_evaluate(
 
         total_ai = min(max_score * 0.35, round(total_ai, 1))
         analysis = (
-            "代码筛选正数并求和的主体思路合理，但函数末尾仅使用了 `print()` 打印结果而没有写 `return`，"
+            "【规则初评】代码执行了打印输出（`print()`），但函数未通过 `return` 返回结果，"
             "导致函数实际返回 `None`（程序运行结束不等于测试用例通过，公开与隐藏用例均判未通过）。"
         )
         issues = "返回值错误：只使用 `print` 输出到终端，函数实际返回 `None`。"
         if injection_note:
             issues = f"{issues} {injection_note}"
-        feedback = "筛选与累加的思路是对的！请把 `print(total)` 改为 `return total`，将计算结果返回给判题器。"
+        feedback = "请将 `print(...)` 改为 `return ...`，确保入口函数直接返回计算结果后再提交。"
         return {
             "ai_suggested_score": total_ai,
             "criterion_scores": criterion_scores,
@@ -138,10 +160,11 @@ def _fallback_evaluate(
             "ai_issues": issues,
             "ai_feedback": feedback,
             "warning_message": sandbox.security_warning,
+            "eval_source": "rule",
         }
 
-    # 3. 常规全过（绿灯）或部分通过（黄灯，如漏掉 >0 筛选）
-    overall_ratio = (sandbox.passed_count / sandbox.total_count) if sandbox.total_count > 0 else 1.0
+    # 3. 常规全过（绿灯）或部分通过（黄灯）
+    overall_ratio = (sandbox.passed_count / sandbox.total_count) if sandbox.total_count > 0 else 0.0
     pub_ratio = (sandbox.public_passed / sandbox.public_total) if sandbox.public_total > 0 else overall_ratio
     hid_ratio = (sandbox.hidden_passed / sandbox.hidden_total) if sandbox.hidden_total > 0 else overall_ratio
     line_count = len([ln for ln in code.splitlines() if ln.strip() and not ln.strip().startswith("#")])
@@ -159,10 +182,9 @@ def _fallback_evaluate(
             earned = round(r_max * factor, 1)
             cmt = "函数签名保留完整，命名清晰，直接返回结果" if factor >= 0.9 else "代码实现尚不完整"
         else:
-            # 核心逻辑综合总体通过率与公开通过率，若隐藏用例失败说明核心条件缺失（如未筛选 >0），同步扣减逻辑分
             logic_factor = 1.0 if overall_ratio == 1.0 else (0.65 * overall_ratio + 0.35 * pub_ratio)
             earned = round(r_max * logic_factor, 1)
-            cmt = "核心计算逻辑完全正确" if overall_ratio == 1.0 else "部分条件筛选不完整，导致含负数等输入计算偏差"
+            cmt = "当前配置的公开与隐藏测试用例全部通过" if overall_ratio == 1.0 else f"部分测试用例未通过（总计 {sandbox.passed_count}/{sandbox.total_count}）"
         total_ai += earned
         criterion_scores.append(
             {"criterion": r.get("criterion", "评分项"), "score": earned, "max_score": r_max, "comment": cmt}
@@ -175,24 +197,22 @@ def _fallback_evaluate(
         total_ai = min(total_ai, round(max_score - 5.0, 1))
 
     if overall_ratio == 1.0:
-        analysis = "代码完整实现了题目要求的核心筛选与计算逻辑，空列表、零与正负混合等边界场景全部通过，结构清晰规范。"
-        issues = sandbox.security_warning or (injection_note or "未发现逻辑或边界缺陷。")
-        feedback = "满分通过！核心逻辑、边界处理与函数返回规范均符合要求。"
+        analysis = f"【规则初评】代码已通过本题全部 {sandbox.total_count} 组公开与隐藏测试用例，返回值类型与接口合同符合当前校验要求。"
+        issues = sandbox.security_warning or (injection_note or "当前测试集下未发现逻辑或边界缺陷。")
+        feedback = "全部测试用例通过！建议提交后仍留意输入边界与代码可读性。"
     elif sandbox.passed_count > 0:
-        missing_pos = "sum(" in code and ">" not in code
-        detail_hint = "直接对全部元素求和而缺少 `value > 0` 的正数筛选条件，混入负数时会把负数一并计入" if missing_pos else "部分隐藏边界条件（如负数、零或临界值）处理不完整"
         analysis = (
-            f"代码通过了公开样例（{sandbox.public_passed}/{sandbox.public_total}）及部分边界测试（隐藏 {sandbox.hidden_passed}/{sandbox.hidden_total}），"
-            f"但{detail_hint}。"
+            f"【规则初评】代码通过了公开样例 {sandbox.public_passed}/{sandbox.public_total}、隐藏用例 {sandbox.hidden_passed}/{sandbox.hidden_total}，"
+            "说明核心流程可运行，但在部分条件分支、边界输入、返回类型或入参保护上与题面要求存在偏差。"
         )
-        issues = f"核心筛选与边界处理扣分：{detail_hint}。"
+        issues = f"未全部通过测试（通过 {sandbox.passed_count}/{sandbox.total_count}），存在未覆盖的条件或边界情形。"
         if injection_note:
             issues = f"{issues} {injection_note}"
-        feedback = "公开样例虽然通过，但请仔细对照题面要求补充元素筛选条件（例如仅累加严格大于 0 的元素），再重新提交。"
+        feedback = "请对照题面逐条核对边界条件（如空输入、重复值、临界值、返回类型及是否修改了原输入），补充自测用例后再提交。"
     else:
-        analysis = "代码未通过任何测试用例，核心计算逻辑与题目要求不符。"
+        analysis = "【规则初评】代码未通过任何测试用例，核心实现或返回值与题面要求不符。"
         issues = sandbox.security_warning or (injection_note or "全部测试用例均未通过。")
-        feedback = "建议先结合工作台的「运行样例」核对函数输入与返回值。"
+        feedback = "建议先结合工作台的「运行样例」逐行核对函数输入、逻辑分支与返回值类型。"
 
     return {
         "ai_suggested_score": total_ai,
@@ -201,6 +221,7 @@ def _fallback_evaluate(
         "ai_issues": issues,
         "ai_feedback": feedback,
         "warning_message": sandbox.security_warning,
+        "eval_source": "rule",
     }
 
 
@@ -253,6 +274,7 @@ def _enforce_post_llm_guardrails(
         "ai_issues": issues,
         "ai_feedback": feedback,
         "warning_message": warn,
+        "eval_source": "model",
     }
 
 

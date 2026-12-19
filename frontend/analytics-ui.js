@@ -223,7 +223,7 @@
             ${buildRadarSvg(radar.axes, { dual: true })}
           </div>
           <div class="zhs-radar-summary">
-            <span>综合学情表现 <b>${escHtml(radar.composite_score)}</b> 分（班级排名 <b>${escHtml(info.rank_in_class)}/${escHtml(info.class_size)}</b>）</span>
+            <span>综合学情参考 <b>${escHtml(radar.composite_score)}</b> 分（${info.rank_in_class != null ? `班级排名 <b>${escHtml(info.rank_in_class)}/${escHtml(info.class_size)}</b>` : '已确认样本不足，暂不参与班级排名'}）</span>
             <span class="zhs-grade-pill tone-${escHtml(radar.grade_tone)}">${escHtml(radar.grade_level)}</span>
           </div>
         </section>

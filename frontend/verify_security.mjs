@@ -360,4 +360,54 @@ await test('v3-5: Code burst detector catches sudden surges without false positi
   assert.equal(sentPayloads[0].behavior_metrics.key_count, 15);
 });
 
+// guard-1: Review filtering & select-all stays strictly within visible scope (0 outside selection)
+await test('guard-1: Review select-all green stays strictly inside filtered class and question', async () => {
+  const { api } = loadApiSandbox(async () => ({ ok: true, text: async () => '[]' }));
+  const reviews = [];
+  let rid = 1;
+  for (const [clsId, prefix] of [['1', 'A'], ['2', 'B']]) {
+    for (let i = 1; i <= 100; i++) {
+      // 每生第一题 2 版（仅最新一版 isLatestForStudentQuestion=true），第二题 1 版
+      reviews.push({
+        reviewId: rid++, submissionId: rid, questionId: 1, questionTitle: '第一题',
+        studentId: `${clsId}_${i}`, studentName: `${prefix}${i}`, classIds: [clsId],
+        testScore: 100, aiTotalScore: 100, warningMessage: '', maxScore: 100,
+        isLatestForStudentQuestion: true,
+      });
+      reviews.push({
+        reviewId: rid++, submissionId: rid, questionId: 1, questionTitle: '第一题',
+        studentId: `${clsId}_${i}`, studentName: `${prefix}${i}`, classIds: [clsId],
+        testScore: 100, aiTotalScore: 100, warningMessage: '', maxScore: 100,
+        isLatestForStudentQuestion: false,
+      });
+      reviews.push({
+        reviewId: rid++, submissionId: rid, questionId: 2, questionTitle: '第二题',
+        studentId: `${clsId}_${i}`, studentName: `${prefix}${i}`, classIds: [clsId],
+        testScore: 100, aiTotalScore: 100, warningMessage: '', maxScore: 100,
+        isLatestForStudentQuestion: true,
+      });
+    }
+  }
+  const visible = api.filterPendingReviews(reviews, {
+    tierFilter: 'all',
+    classFilter: '1',
+    search: '第一题',
+  });
+  assert.equal(visible.length, 200);
+  const selectedIds = api.selectGreenReviewIds(visible);
+  assert.equal(selectedIds.length, 100);
+  const selectedSet = new Set(selectedIds);
+  const outsideCount = reviews.filter(r => selectedSet.has(String(r.reviewId)) && (!r.classIds.includes('1') || r.questionId !== 1 || !r.isLatestForStudentQuestion)).length;
+  assert.equal(outsideCount, 0);
+});
+
+// guard-2: Tab switch handler never auto-clears drafts or mutates usedAiByTask
+await test('guard-2: Tab switch never auto-clears student drafts or flips used_ai flag', async () => {
+  const appCode = fs.readFileSync(path.join(DIR, 'app.js'), 'utf8');
+  const m = appCode.match(/function handleStudentTabSwitch\(\)[\s\S]*?\n\}/);
+  assert.ok(m, 'handleStudentTabSwitch function should exist');
+  assert.ok(!m[0].includes('clearTaskDraftAndResetEditor'), 'handleStudentTabSwitch must not clear student drafts');
+  assert.ok(!m[0].includes('usedAiByTask.set'), 'handleStudentTabSwitch must not mutate usedAiByTask');
+});
+
 console.log(`\nALL ${passed} SECURITY & V3 FEATURE TESTS PASSED.`);

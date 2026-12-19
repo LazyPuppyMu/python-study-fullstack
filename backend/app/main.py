@@ -195,16 +195,24 @@ class SubmitCodeBody(BaseModel):
 class PublishReviewBody(BaseModel):
     final_score: float = Field(..., ge=0)
     teacher_feedback: str = ""
+    expected_class_id: int | None = None
+    expected_question_id: int | None = None
+    allow_overwrite: bool = False
 
 
 class BatchPublishItem(BaseModel):
     review_id: int
     final_score: float = Field(..., ge=0)
     teacher_feedback: str = ""
+    expected_class_id: int | None = None
+    expected_question_id: int | None = None
 
 
 class BatchPublishBody(BaseModel):
     items: list[BatchPublishItem] = Field(default_factory=list)
+    expected_class_id: int | None = None
+    expected_question_id: int | None = None
+    allow_overwrite: bool = False
 
 
 # ==================== 序列化辅助函数 ====================
@@ -275,6 +283,24 @@ def _student_class_map(db: Session) -> dict[int, int]:
     return mapping
 
 
+def _student_all_classes_map(db: Session) -> dict[int, set[int]]:
+    rows = db.execute(select(ClassStudent.student_id, ClassStudent.class_id)).all()
+    mapping: dict[int, set[int]] = {}
+    for sid, cid in rows:
+        mapping.setdefault(sid, set()).add(cid)
+    return mapping
+
+
+def _teacher_allowed_student_ids(db: Session, user: User) -> set[int] | None:
+    """管理员返回 None（不限制）；教师返回本人授课班级下的学生 ID 集合。"""
+    if user.role == "admin":
+        return None
+    class_ids = list(db.scalars(select(ClassGroup.id).where(ClassGroup.teacher_id == user.id)).all())
+    if not class_ids:
+        return set()
+    return set(db.scalars(select(ClassStudent.student_id).where(ClassStudent.class_id.in_(class_ids))).all())
+
+
 def _serialize_submission(
     sub: Submission,
     for_student: bool,
@@ -314,6 +340,7 @@ def _serialize_submission(
         "ai_logic_analysis": rev.ai_logic_analysis if rev else "",
         "ai_issues": rev.ai_issues if rev else "",
         "ai_feedback": rev.ai_feedback if rev else "",
+        "eval_source": "teacher" if published else ("rule" if (not settings.deepseek_api_key or (rev and (rev.ai_logic_analysis or "").startswith("【规则初评】"))) else "model"),
         "warning_message": "" if for_student else (rev.warning_message if rev else ""),
     }
 
@@ -353,6 +380,7 @@ def _serialize_review(rev: SubmissionReview, class_map: dict[int, int] | None = 
         "ai_feedback": rev.ai_feedback,
         "ai_logic_analysis": rev.ai_logic_analysis,
         "ai_issues": rev.ai_issues,
+        "eval_source": "teacher" if published else ("rule" if (not settings.deepseek_api_key or (rev.ai_logic_analysis or "").startswith("【规则初评】")) else "model"),
         "warning_message": rev.warning_message,
         "criterion_scores": crit_scores,
         "final_score": rev.final_score if published else None,
@@ -779,6 +807,30 @@ def _save_question_children(q: Question, cases: list[TestCaseIn], rubrics: list[
         )
 
 
+def _is_valid_expected_output(val: Any) -> bool:
+    if val is None:
+        return False
+    if isinstance(val, str):
+        return val.strip() != ""
+    return True
+
+
+def _validate_question_publishable(test_cases: list[Any]) -> None:
+    """发布题目强校验：至少 1 条用例且每条用例都有有效期望输出（区分缺失与合法空串/0/False）。"""
+    if not test_cases:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="发布题目失败：至少需要配置 1 条有效测试用例",
+        )
+    for idx, tc in enumerate(test_cases, 1):
+        exp = tc.expected_output if hasattr(tc, "expected_output") else tc.get("expected_output")
+        if not _is_valid_expected_output(exp):
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"发布题目失败：第 {idx} 条测试用例缺少有效期望输出（若期望空字符串请填写 \"\"）",
+            )
+
+
 @app.post("/api/questions/", status_code=status.HTTP_201_CREATED)
 def create_question(
     body: QuestionIn,
@@ -788,6 +840,8 @@ def create_question(
     st = (body.status or "draft").strip().lower()
     if st not in {"draft", "published", "closed"}:
         st = "draft"
+    if st == "published":
+        _validate_question_publishable(body.test_cases)
     ep = (body.entry_point or "").strip()
     starter = body.starter_code or (
         f"def {ep}(arg):\n    # 在此处编写你的 Python 代码\n    pass\n" if ep else "# 在此处编写你的 Python 代码\n"
@@ -1156,7 +1210,10 @@ def get_submission_result_path(
 
 @app.get("/api/questions/reviews/pending")
 def list_pending_reviews(
-    _user: User = Depends(require_roles("admin", "teacher")),
+    latest_only: bool = False,
+    class_id: int | None = None,
+    question_id: int | None = None,
+    user: User = Depends(require_roles("admin", "teacher")),
     db: Session = Depends(get_db),
 ):
     revs = db.scalars(
@@ -1168,14 +1225,50 @@ def list_pending_reviews(
         .where(SubmissionReview.status == "pending")
         .order_by(SubmissionReview.id.desc())
     ).all()
+    allowed_sids = _teacher_allowed_student_ids(db, user)
     cmap = _student_class_map(db)
-    return {"items": [_serialize_review(r, class_map=cmap) for r in revs]}
+    all_cids_map = _student_all_classes_map(db)
+
+    # 先按权限与筛选条件过滤
+    scoped: list[SubmissionReview] = []
+    for r in revs:
+        sub = r.submission
+        if not sub:
+            continue
+        if allowed_sids is not None and sub.student_id not in allowed_sids:
+            continue
+        if class_id is not None and class_id not in all_cids_map.get(sub.student_id, set()):
+            continue
+        if question_id is not None and sub.question_id != question_id:
+            continue
+        scoped.append(r)
+
+    # 统计每生每题最新提交与待审版本数（scoped 已按 id desc 排好序）
+    pair_counts: dict[tuple[int, int], int] = {}
+    latest_rev_id_by_pair: dict[tuple[int, int], int] = {}
+    for r in scoped:
+        pair = (r.submission.student_id, r.submission.question_id)
+        pair_counts[pair] = pair_counts.get(pair, 0) + 1
+        latest_rev_id_by_pair.setdefault(pair, r.id)
+
+    items = []
+    for r in scoped:
+        pair = (r.submission.student_id, r.submission.question_id)
+        is_latest = latest_rev_id_by_pair.get(pair) == r.id
+        if latest_only and not is_latest:
+            continue
+        row = _serialize_review(r, class_map=cmap)
+        row["class_ids"] = sorted(all_cids_map.get(r.submission.student_id, set()))
+        row["is_latest_for_student_question"] = is_latest
+        row["student_question_pending_count"] = pair_counts[pair]
+        items.append(row)
+    return {"items": items}
 
 
 @app.get("/api/questions/reviews/{review_id}")
 def get_review_detail(
     review_id: int,
-    _user: User = Depends(require_roles("admin", "teacher")),
+    user: User = Depends(require_roles("admin", "teacher")),
     db: Session = Depends(get_db),
 ):
     rev = db.scalar(
@@ -1188,10 +1281,38 @@ def get_review_detail(
     )
     if not rev:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="复核记录不存在")
+    allowed_sids = _teacher_allowed_student_ids(db, user)
+    if allowed_sids is not None and (not rev.submission or rev.submission.student_id not in allowed_sids):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权查看非本人授课班级学生的复核记录")
     return _serialize_review(rev, class_map=_student_class_map(db))
 
 
-def _apply_publish_review(rev: SubmissionReview, final_score: float, teacher_feedback: str, reviewer_id: int) -> None:
+def _apply_publish_review(
+    rev: SubmissionReview,
+    final_score: float,
+    teacher_feedback: str,
+    reviewer_id: int,
+    *,
+    allow_overwrite: bool = False,
+    expected_class_id: int | None = None,
+    expected_question_id: int | None = None,
+    student_class_ids: set[int] | None = None,
+) -> None:
+    if rev.status == "published" and not allow_overwrite:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="该提交已由教师确认发布，请刷新列表核对最新状态，避免重复覆盖",
+        )
+    if expected_question_id is not None and (not rev.submission or rev.submission.question_id != expected_question_id):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="目标复核记录不属于当前筛选题目，已拦截发布",
+        )
+    if expected_class_id is not None and expected_class_id not in (student_class_ids or set()):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="目标复核记录不属于当前筛选班级，已拦截发布",
+        )
     max_sc = rev.submission.question.max_score if (rev.submission and rev.submission.question) else 100.0
     if final_score < 0 or final_score > max_sc:
         raise HTTPException(
@@ -1211,6 +1332,9 @@ def batch_publish_reviews(
     user: User = Depends(require_roles("admin", "teacher")),
     db: Session = Depends(get_db),
 ):
+    allowed_sids = _teacher_allowed_student_ids(db, user)
+    all_cids_map = _student_all_classes_map(db)
+    seen_pairs: set[tuple[int, int]] = set()
     results = []
     for item in body.items:
         rev = db.scalar(
@@ -1221,8 +1345,35 @@ def batch_publish_reviews(
         if not rev:
             results.append({"review_id": item.review_id, "ok": False, "error": "复核记录不存在"})
             continue
+        sub = rev.submission
+        if not sub:
+            results.append({"review_id": item.review_id, "ok": False, "error": "关联提交记录不存在"})
+            continue
+        if allowed_sids is not None and sub.student_id not in allowed_sids:
+            results.append({"review_id": item.review_id, "ok": False, "error": "无权发布非本人授课班级学生的成绩"})
+            continue
+        pair = (sub.student_id, sub.question_id)
+        if pair in seen_pairs:
+            results.append({
+                "review_id": item.review_id,
+                "ok": False,
+                "error": "同批发布中该生该题存在多份版本，已跳过重复项",
+            })
+            continue
+        exp_cid = item.expected_class_id if item.expected_class_id is not None else body.expected_class_id
+        exp_qid = item.expected_question_id if item.expected_question_id is not None else body.expected_question_id
         try:
-            _apply_publish_review(rev, item.final_score, item.teacher_feedback, user.id)
+            _apply_publish_review(
+                rev,
+                item.final_score,
+                item.teacher_feedback,
+                user.id,
+                allow_overwrite=body.allow_overwrite,
+                expected_class_id=exp_cid,
+                expected_question_id=exp_qid,
+                student_class_ids=all_cids_map.get(sub.student_id, set()),
+            )
+            seen_pairs.add(pair)
             results.append({"review_id": item.review_id, "ok": True, "final_score": rev.final_score})
         except HTTPException as exc:
             results.append({"review_id": item.review_id, "ok": False, "error": str(exc.detail)})
@@ -1247,7 +1398,20 @@ def publish_review(
     )
     if not rev:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="复核记录不存在")
-    _apply_publish_review(rev, body.final_score, body.teacher_feedback, user.id)
+    allowed_sids = _teacher_allowed_student_ids(db, user)
+    if allowed_sids is not None and (not rev.submission or rev.submission.student_id not in allowed_sids):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权发布非本人授课班级学生的成绩")
+    all_cids_map = _student_all_classes_map(db)
+    _apply_publish_review(
+        rev,
+        body.final_score,
+        body.teacher_feedback,
+        user.id,
+        allow_overwrite=body.allow_overwrite,
+        expected_class_id=body.expected_class_id,
+        expected_question_id=body.expected_question_id,
+        student_class_ids=all_cids_map.get(rev.submission.student_id, set()) if rev.submission else set(),
+    )
     db.commit()
     db.refresh(rev)
     return _serialize_review(rev, class_map=_student_class_map(db))
@@ -1303,6 +1467,8 @@ def update_question(
     q.task_level = _normalize_task_level(body.task_level)
     if body.status and body.status.strip().lower() in {"draft", "published", "closed"}:
         q.status = body.status.strip().lower()
+    if q.status == "published":
+        _validate_question_publishable(body.test_cases)
 
     _save_question_children(q, body.test_cases, body.rubrics)
     db.commit()
@@ -1330,9 +1496,14 @@ def publish_question(
     _user: User = Depends(require_roles("admin", "teacher")),
     db: Session = Depends(get_db),
 ):
-    q = db.get(Question, question_id)
+    q = db.scalar(
+        select(Question)
+        .options(selectinload(Question.test_cases))
+        .where(Question.id == question_id)
+    )
     if not q:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="题目不存在")
+    _validate_question_publishable(q.test_cases)
     q.status = "published"
     db.commit()
     return {"id": q.id, "status": q.status}

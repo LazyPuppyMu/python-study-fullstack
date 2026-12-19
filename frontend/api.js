@@ -330,6 +330,11 @@
       usedAi: Boolean(raw.used_ai ?? raw.usedAi),
       studentId: parseSafeId(raw.student_id),
       studentName,
+      classId: parseSafeId(raw.class_id),
+      classIds: Array.isArray(raw.class_ids) ? raw.class_ids.map(String) : (raw.class_id != null ? [String(raw.class_id)] : []),
+      isLatestForStudentQuestion: raw.is_latest_for_student_question !== false,
+      studentQuestionPendingCount: Number(raw.student_question_pending_count || 1),
+      evalSource: String(raw.eval_source ?? raw.evalSource ?? ''),
       code: String(raw.code_content ?? raw.code ?? raw.submission?.code_content ?? ''),
       createdAt: String(raw.created_at ?? raw.submitted_at ?? ''),
       status: published ? 'published' : 'pending',
@@ -1091,8 +1096,36 @@
     },
 
     /* ==================== 教师 / 管理员复核与提交监控 ==================== */
+    filterPendingReviews(reviews, { tierFilter = 'all', classFilter = 'all', search = '', getClassIds = null, resolveMaxScore = null } = {}) {
+      const term = String(search || '').trim().toLowerCase();
+      return (reviews || []).filter(r => {
+        const tierInfo = r.tierInfo || this.classifyReviewTier(r, resolveMaxScore ? resolveMaxScore(r) : (r.maxScore ?? 100));
+        const matchTier = tierFilter === 'all' || tierInfo.tier === tierFilter;
+        const cids = getClassIds ? getClassIds(r) : (r.classIds || (r.classId != null ? [String(r.classId)] : []));
+        const matchClass = classFilter === 'all' || cids.map(String).includes(String(classFilter));
+        const matchText = !term || `${r.studentName} ${r.questionTitle} ${r.reviewId} ${r.submissionId}`.toLowerCase().includes(term);
+        return matchTier && matchClass && matchText;
+      });
+    },
+
+    selectGreenReviewIds(visibleReviews, resolveMaxScore = null) {
+      const ids = [];
+      for (const r of (visibleReviews || [])) {
+        if (r.isLatestForStudentQuestion === false) continue;
+        const tierInfo = r.tierInfo || this.classifyReviewTier(r, resolveMaxScore ? resolveMaxScore(r) : (r.maxScore ?? 100));
+        if (tierInfo.tier === 'green') ids.push(String(r.reviewId));
+      }
+      return ids;
+    },
+
     async getPendingReviews(options = {}) {
-      const data = await this.request('/api/questions/reviews/pending', { method: 'GET', ...options });
+      const { latestOnly = true, classId = null, questionId = null, ...reqOpts } = options || {};
+      const qs = new URLSearchParams();
+      if (latestOnly) qs.set('latest_only', 'true');
+      if (classId !== null && classId !== undefined && classId !== 'all') qs.set('class_id', String(classId));
+      if (questionId !== null && questionId !== undefined && questionId !== 'all') qs.set('question_id', String(questionId));
+      const queryStr = qs.toString() ? `?${qs.toString()}` : '';
+      const data = await this.request(`/api/questions/reviews/pending${queryStr}`, { method: 'GET', ...reqOpts });
       const rawList = extractListStrict(data);
       let invalidCount = 0;
       const items = [];
@@ -1111,14 +1144,39 @@
       return norm;
     },
 
-    async publishReview(reviewId, { finalScore, teacherFeedback, idempotencyKey }) {
+    async publishReview(reviewId, { finalScore, teacherFeedback, expectedClassId, expectedQuestionId, allowOverwrite, idempotencyKey }) {
+      const payload = {
+        final_score: Number(finalScore),
+        teacher_feedback: String(teacherFeedback || '').trim(),
+      };
+      if (expectedClassId !== undefined && expectedClassId !== null && expectedClassId !== 'all') payload.expected_class_id = Number(expectedClassId);
+      if (expectedQuestionId !== undefined && expectedQuestionId !== null && expectedQuestionId !== 'all') payload.expected_question_id = Number(expectedQuestionId);
+      if (allowOverwrite) payload.allow_overwrite = true;
       return this.request(`/api/questions/reviews/${encodeURIComponent(reviewId)}/publish`, {
         method: 'POST',
-        json: {
-          final_score: Number(finalScore),
-          teacher_feedback: String(teacherFeedback || '').trim(),
-        },
+        json: payload,
         idempotencyKey: idempotencyKey || this.makeIdempotencyKey(`rev_${reviewId}`),
+      });
+    },
+
+    async batchPublishReviews(items, { expectedClassId = null, expectedQuestionId = null, allowOverwrite = false } = {}) {
+      const payload = {
+        items: (items || []).map(it => ({
+          review_id: Number(it.reviewId),
+          final_score: Number(it.finalScore),
+          teacher_feedback: String(it.teacherFeedback || '').trim(),
+        })),
+        allow_overwrite: Boolean(allowOverwrite),
+      };
+      if (expectedClassId !== null && expectedClassId !== undefined && expectedClassId !== 'all') {
+        payload.expected_class_id = Number(expectedClassId);
+      }
+      if (expectedQuestionId !== null && expectedQuestionId !== undefined && expectedQuestionId !== 'all') {
+        payload.expected_question_id = Number(expectedQuestionId);
+      }
+      return this.request('/api/questions/reviews/batch-publish', {
+        method: 'POST',
+        json: payload,
       });
     },
 

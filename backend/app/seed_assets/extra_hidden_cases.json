@@ -1,0 +1,372 @@
+{
+  "sum_positive": [
+    {
+      "input_data": "[4, 4, -1]",
+      "expected_output": "8",
+      "description": "补充检验 1-1",
+      "is_hidden": true
+    },
+    {
+      "input_data": "[-1000000, 1000000, 1000000, 0]",
+      "expected_output": "2000000",
+      "description": "补充检验 1-2",
+      "is_hidden": true
+    },
+    {
+      "input_data": "[0, 0]",
+      "expected_output": "0",
+      "description": "补充检验 1-3",
+      "is_hidden": true
+    }
+  ],
+  "score_band": [
+    {
+      "input_data": "-1",
+      "expected_output": "\"invalid\"",
+      "description": "补充检验 2-1",
+      "is_hidden": true
+    },
+    {
+      "input_data": "0",
+      "expected_output": "\"D\"",
+      "description": "补充检验 2-2",
+      "is_hidden": true
+    },
+    {
+      "input_data": "59",
+      "expected_output": "\"D\"",
+      "description": "补充检验 2-3",
+      "is_hidden": true
+    },
+    {
+      "input_data": "74",
+      "expected_output": "\"C\"",
+      "description": "补充检验 2-4",
+      "is_hidden": true
+    },
+    {
+      "input_data": "75",
+      "expected_output": "\"B\"",
+      "description": "补充检验 2-5",
+      "is_hidden": true
+    },
+    {
+      "input_data": "89",
+      "expected_output": "\"B\"",
+      "description": "补充检验 2-6",
+      "is_hidden": true
+    },
+    {
+      "input_data": "100",
+      "expected_output": "\"A\"",
+      "description": "补充检验 2-7",
+      "is_hidden": true
+    }
+  ],
+  "clean_tag": [
+    {
+      "input_data": "\"ab\\tCD\"",
+      "expected_output": "\"ab-cd\"",
+      "description": "补充检验 3-1",
+      "is_hidden": true
+    },
+    {
+      "input_data": "\"A\\nB\\tC  D\"",
+      "expected_output": "\"a-b-c-d\"",
+      "description": "补充检验 3-2",
+      "is_hidden": true
+    },
+    {
+      "input_data": "\"  X1 x1   \"",
+      "expected_output": "\"x1-x1\"",
+      "description": "补充检验 3-3",
+      "is_hidden": true
+    }
+  ],
+  "count_submissions": [
+    {
+      "input_data": "[\"Z\", \"Y\", \"Z\", \"Y\", \"X\"]",
+      "expected_output": "[[\"Z\", 2], [\"Y\", 2], [\"X\", 1]]",
+      "description": "补充检验 4-1",
+      "is_hidden": true
+    },
+    {
+      "input_data": "[\"p1\", \"P1\", \"p1\", \"X\", \"X\"]",
+      "expected_output": "[[\"p1\", 2], [\"P1\", 1], [\"X\", 2]]",
+      "description": "补充检验 4-2",
+      "is_hidden": true
+    }
+  ],
+  "longest_streak": [
+    {
+      "input_data": "[1]",
+      "expected_output": "1",
+      "description": "补充检验 5-1",
+      "is_hidden": true
+    },
+    {
+      "input_data": "[1, 1, 1, 1, 1, 1, 1]",
+      "expected_output": "7",
+      "description": "补充检验 5-2",
+      "is_hidden": true
+    },
+    {
+      "input_data": "[1, 0, 1, 1, 0, 1]",
+      "expected_output": "2",
+      "description": "补充检验 5-3",
+      "is_hidden": true
+    }
+  ],
+  "first_pair": [
+    {
+      "input_data": "[1, 3, 4, 6], 7",
+      "expected_output": "[1, 2]",
+      "description": "补充检验 6-1",
+      "is_hidden": true
+    },
+    {
+      "input_data": "[1, 2, 3, 4], 50",
+      "expected_output": "[]",
+      "description": "补充检验 6-2",
+      "is_hidden": true
+    },
+    {
+      "input_data": "[], 0",
+      "expected_output": "[]",
+      "description": "补充检验 6-3",
+      "is_hidden": true
+    }
+  ],
+  "merge_slots": [
+    {
+      "input_data": "[[51, 66], [10, 16], [40, 60]]",
+      "expected_output": "[[10, 16], [40, 66]]",
+      "description": "补充检验 7-1",
+      "is_hidden": true
+    },
+    {
+      "input_data": "[[5, 6], [1, 2], [3, 4]]",
+      "expected_output": "[[1, 2], [3, 4], [5, 6]]",
+      "description": "补充检验 7-2",
+      "is_hidden": true
+    },
+    {
+      "input_data": "[[10, 100], [25, 30], [95, 110]]",
+      "expected_output": "[[10, 110]]",
+      "description": "补充检验 7-3",
+      "is_hidden": true
+    },
+    {
+      "input_data": "[[0, 1440]]",
+      "expected_output": "[[0, 1440]]",
+      "description": "补充检验 7-4",
+      "is_hidden": true
+    }
+  ],
+  "count_target_segments": [
+    {
+      "input_data": "[-2, 1, -2], -1",
+      "expected_output": "2",
+      "description": "补充检验 8-1",
+      "is_hidden": true
+    },
+    {
+      "input_data": "[3, -3, 3], 3",
+      "expected_output": "3",
+      "description": "补充检验 8-2",
+      "is_hidden": true
+    },
+    {
+      "input_data": "[2, 2, 2, 2, 2], 4",
+      "expected_output": "4",
+      "description": "补充检验 8-3",
+      "is_hidden": true
+    },
+    {
+      "input_data": "[0], 0",
+      "expected_output": "1",
+      "description": "补充检验 8-4",
+      "is_hidden": true
+    },
+    {
+      "input_data": "[1, 2], 8",
+      "expected_output": "0",
+      "description": "补充检验 8-5",
+      "is_hidden": true
+    }
+  ],
+  "ticket_total": [
+    {
+      "input_data": "[1, 0]",
+      "expected_output": "28",
+      "description": "补充检验 9-1",
+      "is_hidden": true
+    },
+    {
+      "input_data": "[0, 1]",
+      "expected_output": "16",
+      "description": "补充检验 9-2",
+      "is_hidden": true
+    },
+    {
+      "input_data": "[11, 15]",
+      "expected_output": "548",
+      "description": "补充检验 9-3",
+      "is_hidden": true
+    }
+  ],
+  "reading_minutes": [
+    {
+      "input_data": "199",
+      "expected_output": "1",
+      "description": "补充检验 10-1",
+      "is_hidden": true
+    },
+    {
+      "input_data": "200",
+      "expected_output": "1",
+      "description": "补充检验 10-2",
+      "is_hidden": true
+    },
+    {
+      "input_data": "401",
+      "expected_output": "3",
+      "description": "补充检验 10-3",
+      "is_hidden": true
+    }
+  ],
+  "split_seconds": [
+    {
+      "input_data": "59",
+      "expected_output": "[0, 0, 59]",
+      "description": "补充检验 11-1",
+      "is_hidden": true
+    },
+    {
+      "input_data": "3599",
+      "expected_output": "[0, 59, 59]",
+      "description": "补充检验 11-2",
+      "is_hidden": true
+    },
+    {
+      "input_data": "86400",
+      "expected_output": "[24, 0, 0]",
+      "description": "补充检验 11-3",
+      "is_hidden": true
+    }
+  ],
+  "normalize_tag": [
+    {
+      "input_data": "\"A B C D\"",
+      "expected_output": "\"a-b-c-d\"",
+      "description": "补充检验 12-1",
+      "is_hidden": true
+    },
+    {
+      "input_data": "\"  A     bc    \"",
+      "expected_output": "\"a-bc\"",
+      "description": "补充检验 12-2",
+      "is_hidden": true
+    }
+  ],
+  "temperature_band": [
+    {
+      "input_data": "9",
+      "expected_output": "\"偏冷\"",
+      "description": "补充检验 13-1",
+      "is_hidden": true
+    },
+    {
+      "input_data": "0",
+      "expected_output": "\"偏冷\"",
+      "description": "补充检验 13-2",
+      "is_hidden": true
+    },
+    {
+      "input_data": "11",
+      "expected_output": "\"舒适\"",
+      "description": "补充检验 13-3",
+      "is_hidden": true
+    },
+    {
+      "input_data": "39",
+      "expected_output": "\"偏热\"",
+      "description": "补充检验 13-4",
+      "is_hidden": true
+    }
+  ],
+  "is_palindrome": [
+    {
+      "input_data": "\"\"",
+      "expected_output": "false",
+      "description": "补充检验 14-1",
+      "is_hidden": true
+    },
+    {
+      "input_data": "\"abca\"",
+      "expected_output": "false",
+      "description": "补充检验 14-2",
+      "is_hidden": true
+    },
+    {
+      "input_data": "\"Aa\"",
+      "expected_output": "true",
+      "description": "补充检验 14-3",
+      "is_hidden": true
+    },
+    {
+      "input_data": "\"a b b\"",
+      "expected_output": "false",
+      "description": "补充检验 14-4",
+      "is_hidden": true
+    }
+  ],
+  "count_even": [
+    {
+      "input_data": "[2, 2, 2]",
+      "expected_output": "3",
+      "description": "补充检验 15-1",
+      "is_hidden": true
+    },
+    {
+      "input_data": "[0, 0, -2, -2, -3]",
+      "expected_output": "4",
+      "description": "补充检验 15-2",
+      "is_hidden": true
+    }
+  ],
+  "running_totals": [
+    {
+      "input_data": "[0, 0, 1, 2, 3, 4]",
+      "expected_output": "[0, 0, 1, 3, 6, 10]",
+      "description": "补充检验 16-1",
+      "is_hidden": true
+    },
+    {
+      "input_data": "[-2, 1, -2]",
+      "expected_output": "[-2, -1, -3]",
+      "description": "补充检验 16-2",
+      "is_hidden": true
+    }
+  ],
+  "word_frequencies": [
+    {
+      "input_data": "\"A B b a\"",
+      "expected_output": "{\"a\": 2, \"b\": 2}",
+      "description": "补充检验 17-1",
+      "is_hidden": true
+    },
+    {
+      "input_data": "\"\"",
+      "expected_output": "{}",
+      "description": "补充检验 17-2",
+      "is_hidden": true
+    },
+    {
+      "input_data": "\"a aa aaa aaaa\"",
+      "expected_output": "{\"a\": 1, \"aa\": 1, \"aaa\": 1, \"aaaa\": 1}",
+      "description": "补充检验 17-3",
+      "is_hidden": true
+    }
+  ]
+}
