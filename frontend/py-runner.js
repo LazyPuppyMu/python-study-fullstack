@@ -179,6 +179,7 @@ def run_preview(source, cases_json, entry_point=''):
   let worker = null;
   let workerUrl = null;
   let workerReady = false;
+  let cdnUnavailableUntil = 0;
   let reqSeq = 0;
 
   function destroyWorker() {
@@ -206,19 +207,24 @@ def run_preview(source, cases_json, entry_point=''):
     isReady() { return workerReady; },
 
     async run({ source, cases, entryPoint = '', timeoutMs = 4500 }) {
+      if (!workerReady && Date.now() < cdnUnavailableUntil) {
+        throw new Error('浏览器本地 Pyodide 运行环境暂不可用（已快速切换同源独立预览）');
+      }
       const w = ensureWorker();
       const id = ++reqSeq;
-      const effectiveTimeout = workerReady ? timeoutMs : Math.max(timeoutMs, 15000);
+      const effectiveTimeout = workerReady ? timeoutMs : Math.max(timeoutMs, 6000);
 
       return new Promise((resolve, reject) => {
         let settled = false;
         const timer = setTimeout(() => {
           if (settled) return;
           settled = true;
+          const wasReady = workerReady;
           destroyWorker();
-          reject(new Error(workerReady
+          if (!wasReady) cdnUnavailableUntil = Date.now() + 60000;
+          reject(new Error(wasReady
             ? `运行超时（超过 ${Math.round(timeoutMs / 1000)} 秒），已自动终止以防止死循环卡死页面`
-            : '浏览器加载 Pyodide Python 运行环境超时（可能当前校园网无法访问 cdn.jsdelivr.net），请直接点击「提交代码」使用校园网后端沙箱运行'));
+            : '浏览器本地 Pyodide 运行环境加载超时（当前网络可能无法访问外部 CDN）'));
         }, effectiveTimeout);
 
         const onMsg = (ev) => {
@@ -231,8 +237,10 @@ def run_preview(source, cases_json, entry_point=''):
           w.removeEventListener('error', onErr);
           if (data.ok) {
             workerReady = true;
+            cdnUnavailableUntil = 0;
             resolve(data.results || []);
           } else {
+            if (!workerReady) cdnUnavailableUntil = Date.now() + 60000;
             reject(new Error(data.error || 'Python 沙箱执行失败'));
           }
         };
@@ -241,7 +249,9 @@ def run_preview(source, cases_json, entry_point=''):
           if (settled) return;
           settled = true;
           clearTimeout(timer);
+          const wasReady = workerReady;
           destroyWorker();
+          if (!wasReady) cdnUnavailableUntil = Date.now() + 60000;
           reject(new Error(ev?.message || 'Python 运行环境初始化异常'));
         };
 

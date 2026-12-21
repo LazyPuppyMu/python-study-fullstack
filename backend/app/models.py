@@ -91,6 +91,9 @@ class KBDocument(Base):
     filetype: Mapped[str] = mapped_column(String(40), nullable=False, default="txt")
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="ready")
     content_text: Mapped[str] = mapped_column(Text, nullable=False, default="")
+    content_sha256: Mapped[str] = mapped_column(String(64), nullable=False, default="", index=True)
+    version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
+    parent_document_id: Mapped[int | None] = mapped_column(ForeignKey("kb_documents.id", ondelete="SET NULL"), nullable=True)
     uploader_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
@@ -109,6 +112,7 @@ class Question(Base):
     starter_code: Mapped[str] = mapped_column(Text, nullable=False, default="")
     max_score: Mapped[float] = mapped_column(Float, nullable=False, default=100.0)
     task_level: Mapped[str] = mapped_column(String(20), nullable=False, default="basic")
+    target_class_ids_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]")
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="draft", index=True)
     creator_id: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)

@@ -168,10 +168,28 @@ def run_e2e():
         )
         assert r_pub_rev.status_code == 200 and r_pub_rev.json()["published"] is True
 
+        # F1 新契约：同一生同一题第 2 版已发布后，历史第 1 版旧稿禁止经批量入口再次发布
+        r_old_batch = client.post(
+            "/api/questions/reviews/batch-publish",
+            headers=tch_hdr,
+            json={"items": [{"review_id": bad_rev["review_id"], "final_score": 0, "teacher_feedback": "旧稿应被拦截"}]},
+        )
+        assert r_old_batch.status_code == 200 and r_old_batch.json()["results"][0]["ok"] is False
+
+        # 使用另一名学生（student02）提交 0 分最新稿，验证批量发布 + H05 零分已发布不误判
+        r_stu2 = client.post("/api/auth/login", data={"username": "student02", "password": "123456"})
+        stu2_hdr = {"Authorization": f"Bearer {r_stu2.json()['access_token']}"}
+        r_bad2 = client.post(
+            "/api/questions/submit",
+            headers=stu2_hdr,
+            json={"question_id": q1["id"], "code_content": "import os\ndef sum_positive(values):\n    return 0\n"},
+        )
+        assert r_bad2.status_code == 201 and r_bad2.json()["test_score"] == 0.0
+        bad2_rev_id = r_bad2.json()["review_id"]
         r_batch = client.post(
             "/api/questions/reviews/batch-publish",
             headers=tch_hdr,
-            json={"items": [{"review_id": bad_rev["review_id"], "final_score": 0, "teacher_feedback": "禁止导入系统模块"}]},
+            json={"items": [{"review_id": bad2_rev_id, "final_score": 0, "teacher_feedback": "禁止导入系统模块"}]},
         )
         assert r_batch.status_code == 200 and r_batch.json()["results"][0]["ok"] is True
 
@@ -180,8 +198,8 @@ def run_e2e():
         assert res_good["published"] is True and res_good["final_score"] == 98.0
 
         res_zero = client.get(
-            f"/api/questions/submissions/submission_id/result?submission_id={r_bad.json()['submission_id']}",
-            headers=stu_hdr,
+            f"/api/questions/submissions/submission_id/result?submission_id={r_bad2.json()['submission_id']}",
+            headers=stu2_hdr,
         ).json()
         assert res_zero["published"] is True and res_zero["final_score"] == 0.0
 

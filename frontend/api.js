@@ -113,6 +113,9 @@
     if (!payload) return `请求失败（HTTP ${status}）`;
     if (typeof payload === 'string') return payload.slice(0, 300);
     if (typeof payload.detail === 'string') return payload.detail;
+    if (payload.detail && typeof payload.detail === 'object' && typeof payload.detail.message === 'string') {
+      return payload.detail.message;
+    }
     if (Array.isArray(payload.detail) && payload.detail.length) {
       return payload.detail.map(d => {
         const loc = Array.isArray(d.loc) ? d.loc.join('.') + ': ' : '';
@@ -243,6 +246,9 @@
       entryPoint,
       maxScore,
       taskLevel: String(raw.task_level || raw.taskLevel || 'basic').trim().toLowerCase() === 'challenge' ? 'challenge' : 'basic',
+      targetClassIds: Array.isArray(raw.target_class_ids ?? raw.targetClassIds)
+        ? (raw.target_class_ids ?? raw.targetClassIds).map(parseSafeId).filter(Boolean)
+        : [],
       creatorId: parseSafeId(raw.creator_id),
       hasStatus,
       backendStatus, // draft | published | closed | null
@@ -333,6 +339,8 @@
       classId: parseSafeId(raw.class_id),
       classIds: Array.isArray(raw.class_ids) ? raw.class_ids.map(String) : (raw.class_id != null ? [String(raw.class_id)] : []),
       isLatestForStudentQuestion: raw.is_latest_for_student_question !== false,
+      submissionVersion: Number(raw.submission_version || 1),
+      totalSubmissions: Number(raw.total_submissions_for_student_question || 1),
       studentQuestionPendingCount: Number(raw.student_question_pending_count || 1),
       evalSource: String(raw.eval_source ?? raw.evalSource ?? ''),
       code: String(raw.code_content ?? raw.code ?? raw.submission?.code_content ?? ''),
@@ -787,14 +795,16 @@
     },
 
     async uploadDocument(kbId, file, options = {}) {
+      const { duplicateAction = '', ...reqOpts } = options || {};
       const fd = new FormData();
       fd.append('kb_id', String(kbId));
       fd.append('file', file);
+      if (duplicateAction) fd.append('duplicate_action', String(duplicateAction));
       return this.request('/api/documents/upload', {
         method: 'POST',
         formData: fd,
         timeoutMs: 60000,
-        ...options,
+        ...reqOpts,
       });
     },
 
@@ -968,6 +978,15 @@
     },
 
     /* ==================== 学生提交与成绩查询 ==================== */
+    async previewRunSample(questionId, codeContent, options = {}) {
+      return this.request(`/api/questions/${encodeURIComponent(questionId)}/preview-run`, {
+        method: 'POST',
+        json: { code_content: codeContent },
+        timeoutMs: 20000,
+        ...options,
+      });
+    },
+
     async issueAttemptToken(questionId, options = {}) {
       return this.request(`/api/questions/${encodeURIComponent(questionId)}/attempt-token`, {
         method: 'POST',
@@ -1144,13 +1163,14 @@
       return norm;
     },
 
-    async publishReview(reviewId, { finalScore, teacherFeedback, expectedClassId, expectedQuestionId, allowOverwrite, idempotencyKey }) {
+    async publishReview(reviewId, { finalScore, teacherFeedback, expectedClassId, expectedQuestionId, expectedSubmissionId, allowOverwrite, idempotencyKey }) {
       const payload = {
         final_score: Number(finalScore),
         teacher_feedback: String(teacherFeedback || '').trim(),
       };
       if (expectedClassId !== undefined && expectedClassId !== null && expectedClassId !== 'all') payload.expected_class_id = Number(expectedClassId);
       if (expectedQuestionId !== undefined && expectedQuestionId !== null && expectedQuestionId !== 'all') payload.expected_question_id = Number(expectedQuestionId);
+      if (expectedSubmissionId !== undefined && expectedSubmissionId !== null) payload.expected_submission_id = Number(expectedSubmissionId);
       if (allowOverwrite) payload.allow_overwrite = true;
       return this.request(`/api/questions/reviews/${encodeURIComponent(reviewId)}/publish`, {
         method: 'POST',
@@ -1161,11 +1181,20 @@
 
     async batchPublishReviews(items, { expectedClassId = null, expectedQuestionId = null, allowOverwrite = false } = {}) {
       const payload = {
-        items: (items || []).map(it => ({
-          review_id: Number(it.reviewId),
-          final_score: Number(it.finalScore),
-          teacher_feedback: String(it.teacherFeedback || '').trim(),
-        })),
+        items: (items || []).map(it => {
+          const row = {
+            review_id: Number(it.reviewId),
+            final_score: Number(it.finalScore),
+            teacher_feedback: String(it.teacherFeedback || '').trim(),
+          };
+          if (it.expectedSubmissionId !== undefined && it.expectedSubmissionId !== null) {
+            row.expected_submission_id = Number(it.expectedSubmissionId);
+          }
+          if (it.expectedQuestionId !== undefined && it.expectedQuestionId !== null) {
+            row.expected_question_id = Number(it.expectedQuestionId);
+          }
+          return row;
+        }),
         allow_overwrite: Boolean(allowOverwrite),
       };
       if (expectedClassId !== null && expectedClassId !== undefined && expectedClassId !== 'all') {

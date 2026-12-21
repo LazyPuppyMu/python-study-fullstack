@@ -163,6 +163,28 @@ ERROR_CATALOG: dict[str, dict[str, str]] = {
 MIN_CONFIRMED_FOR_RANK = 3
 
 
+def _parse_q_target_class_ids(q: Question) -> list[int]:
+    raw = getattr(q, "target_class_ids_json", "[]") or "[]"
+    try:
+        arr = json.loads(raw)
+        if not isinstance(arr, list):
+            return []
+        return sorted({int(x) for x in arr if isinstance(x, int) or (isinstance(x, str) and x.isdigit())})
+    except Exception:
+        return []
+
+
+def _filter_questions_for_class_ids(questions: list[Question], class_ids: set[int] | None) -> list[Question]:
+    if class_ids is None:
+        return list(questions)
+    out: list[Question] = []
+    for q in questions:
+        targets = _parse_q_target_class_ids(q)
+        if not targets or bool(class_ids & set(targets)):
+            out.append(q)
+    return out
+
+
 def _compute_student_metrics(
     student: User,
     published_questions: list[Question],
@@ -178,6 +200,7 @@ def _compute_student_metrics(
     passed_q = 0
     published_scores: list[float] = []
     archived_published_records: list[dict[str, Any]] = []
+    ambiguous_published_records: list[dict[str, Any]] = []
     effective_pcts: list[float] = []
     logic_ratios: list[float] = []
     edge_ratios: list[float] = []
@@ -215,10 +238,32 @@ def _compute_student_metrics(
         attempted_q += 1
         latest = q_subs[0]
         oldest = q_subs[-1]
-        latest_pub_sub = next(
-            (s for s in q_subs if s.review and s.review.status == "published" and s.review.final_score is not None),
-            None,
-        )
+        pub_subs_for_q = [
+            s for s in q_subs if s.review and s.review.status == "published" and s.review.final_score is not None
+        ]
+        latest_pub_sub = pub_subs_for_q[0] if pub_subs_for_q else None
+        if len(pub_subs_for_q) > 1:
+            ambiguous_published_records.append(
+                {
+                    "student_id": student.id,
+                    "username": student.username,
+                    "question_id": q.id,
+                    "question_title": q.title,
+                    "effective_submission_id": latest_pub_sub.id if latest_pub_sub else None,
+                    "effective_score": latest_pub_sub.review.final_score if (latest_pub_sub and latest_pub_sub.review) else None,
+                    "published_records": [
+                        {
+                            "submission_id": ps.id,
+                            "review_id": ps.review.id if ps.review else None,
+                            "final_score": ps.review.final_score if ps.review else None,
+                            "reviewer_id": ps.review.reviewer_id if ps.review else None,
+                            "reviewed_at": ps.review.reviewed_at.isoformat() if (ps.review and ps.review.reviewed_at) else "",
+                            "is_effective": bool(latest_pub_sub and ps.id == latest_pub_sub.id),
+                        }
+                        for ps in pub_subs_for_q
+                    ],
+                }
+            )
         is_pub = latest_pub_sub is not None
         latest_rev = latest.review
         has_pending_latest = bool(latest_rev and latest_rev.status != "published")
@@ -356,6 +401,7 @@ def _compute_student_metrics(
         "published_count": len(published_scores),
         "archived_published_count": len(archived_published_records),
         "archived_published_records": archived_published_records,
+        "ambiguous_published_records": ambiguous_published_records,
         "sufficient_evidence": sufficient_evidence,
         "pending_review_count": pending_review_count,
         "latest_pending_review_id": latest_pending_review_id,
@@ -390,8 +436,11 @@ async def build_student_evaluation(
     ).all()
 
     # 查找学生所属班级与同班同学（无班级时对比全站学生平均，仅输出均值与名次，绝不泄露他人名单与代码）
-    cls_link = db.scalar(select(ClassStudent).where(ClassStudent.student_id == student.id))
+    stu_class_links = db.scalars(select(ClassStudent).where(ClassStudent.student_id == student.id)).all()
+    stu_class_ids = {lk.class_id for lk in stu_class_links}
+    cls_link = stu_class_links[0] if stu_class_links else None
     cls_obj = db.get(ClassGroup, cls_link.class_id) if cls_link else None
+    published_qs = _filter_questions_for_class_ids(published_qs, stu_class_ids)
     if cls_obj:
         peer_ids = list(
             db.scalars(select(ClassStudent.student_id).where(ClassStudent.class_id == cls_obj.id)).all()
@@ -541,6 +590,7 @@ async def build_student_evaluation(
             "pending_review_count": me_m["pending_review_count"],
             "sufficient_evidence": me_m["sufficient_evidence"],
             "archived_published_records": me_m["archived_published_records"],
+            "ambiguous_published_records": me_m["ambiguous_published_records"],
             "average_mastery": round(me_m["avg_mastery"]),
             "avg_published_score": me_m["avg_published_score"],
             "submission_count": me_m["submission_count"],
@@ -732,6 +782,10 @@ async def build_class_portrait(
         .where(Question.status == "published")
         .order_by(Question.id.asc())
     ).all()
+    if selected_cls:
+        published_qs = _filter_questions_for_class_ids(published_qs, {selected_cls.id})
+    elif viewer.role == "teacher" and visible_classes:
+        published_qs = _filter_questions_for_class_ids(published_qs, {c.id for c in visible_classes})
 
     stu_id_list = [s.id for s in students]
     subs = (
@@ -753,15 +807,12 @@ async def build_class_portrait(
     stu_cnt = len(stu_metrics)
     total_q = len(published_qs)
 
-    # 统计全班错因归因
+    # 统计全班错因归因与有效待审数（历史旧稿退出待办计数）
     total_err_counts: dict[str, int] = {k: 0 for k in ERROR_CATALOG}
-    reviewed_sub_count = 0
-    pending_sub_count = 0
+    reviewed_sub_count = sum(m["published_count"] for m in stu_metrics)
+    pending_sub_count = sum(m["pending_review_count"] for m in stu_metrics)
+    ambiguous_published_records = [rec for m in stu_metrics for rec in m.get("ambiguous_published_records", [])]
     for s in subs:
-        if s.review and s.review.status == "published":
-            reviewed_sub_count += 1
-        else:
-            pending_sub_count += 1
         ek = classify_submission_error(s)
         if ek:
             total_err_counts[ek] = total_err_counts.get(ek, 0) + 1
@@ -989,6 +1040,7 @@ async def build_class_portrait(
         "error_attribution": error_attribution,
         "module_heatmap": module_heatmap,
         "student_portraits": student_portraits,
+        "ambiguous_published_records": ambiguous_published_records,
         "ai_teaching_report": ai_teaching_report,
     }
 

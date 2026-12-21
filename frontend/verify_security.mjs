@@ -410,4 +410,32 @@ await test('guard-2: Tab switch never auto-clears student drafts or flips used_a
   assert.ok(!m[0].includes('usedAiByTask.set'), 'handleStudentTabSwitch must not mutate usedAiByTask');
 });
 
+// guard-3 (F2): Global [hidden] rule + submitBlockResetBtn hidden/disabled + restore preserves attempt state
+await test('guard-3: F2 submit block modal enforces [hidden], confirm-before-reset, and lossless restore', async () => {
+  const css = fs.readFileSync(path.join(DIR, 'styles.css'), 'utf8');
+  const html = fs.readFileSync(path.join(DIR, 'index.html'), 'utf8');
+  const appCode = fs.readFileSync(path.join(DIR, 'app.js'), 'utf8');
+  assert.ok(/\[hidden\]\s*\{\s*display:\s*none\s*!important;\s*\}/.test(css), 'Global [hidden] display:none !important must exist');
+  assert.ok(html.includes('id="submitBlockResetBtn" hidden disabled'), 'submitBlockResetBtn must default hidden and disabled');
+  const showFn = appCode.match(/function showSubmitBlockModal\([\s\S]*?\n\}/);
+  assert.ok(showFn && showFn[0].includes('resetBtn.disabled = !showReset'), 'showSubmitBlockModal must sync disabled state');
+  const resetFn = appCode.match(/function resetChallengeAttempt\([\s\S]*?\n\}/);
+  assert.ok(resetFn && resetFn[0].includes('confirm(') && resetFn[0].includes('writeDraftBackup('), 'resetChallengeAttempt must confirm and backup draft');
+  const restoreFn = appCode.match(/function restoreResetDraftBackup\([\s\S]*?\n\}/);
+  assert.ok(restoreFn && restoreFn[0].includes('saveAttemptState(tid, backup.attemptState)'), 'restoreResetDraftBackup must restore original attempt help record');
+});
+
+// guard-4 (F3): askAi never sets aiHelped=true before valid non-empty response, and never clears true on failure
+await test('guard-4: F3 askAi distinguishes requested/failed/helped and preserves true across failures', async () => {
+  const appCode = fs.readFileSync(path.join(DIR, 'app.js'), 'utf8');
+  const askFn = appCode.match(/async function askAi\(text\)[\s\S]*?\n\}/);
+  assert.ok(askFn, 'askAi should exist');
+  const beforeFetch = askFn[0].split('PlatformApi.knowledgeChat')[0];
+  assert.ok(!beforeFetch.includes('aiHelped: true') && !beforeFetch.includes('usedAiByTask.set(reqTaskId, true)'), 'must not mark used_ai=true before receiving reply');
+  const afterFetch = askFn[0].split('PlatformApi.knowledgeChat')[1];
+  assert.ok(afterFetch.includes('if (!answerText)') && afterFetch.includes('aiHelped: true'), 'must mark aiHelped=true only on non-empty reply');
+  const catchPart = afterFetch.split('catch (e)')[1];
+  assert.ok(catchPart && !catchPart.includes('aiHelped: false') && !catchPart.includes('aiHelped: true'), 'catch block must not flip aiHelped on error');
+});
+
 console.log(`\nALL ${passed} SECURITY & V3 FEATURE TESTS PASSED.`);

@@ -23,7 +23,7 @@ def main():
     for f in sorted((ROOT / "frontend").glob("*.js")):
         run([node, "--check", f])
     run([node, "verify_security.mjs"], ROOT / "frontend")
-    for f in ("e2e_verify.py", "verify_assets_and_redteam.py", "verify_assessment_guardrails.py"):
+    for f in ("e2e_verify.py", "verify_assets_and_redteam.py", "verify_assessment_guardrails.py", "verify_acceptance_fixes.py"):
         run([sys.executable, str(ROOT / "tests" / f)])
     print("\n前端、端到端和题库回归检查全部通过。")
 

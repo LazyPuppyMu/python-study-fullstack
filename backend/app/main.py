@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import secrets
+import threading
 import time
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
@@ -15,7 +17,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.security import HTTPAuthorizationCredentials
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
-from sqlalchemy import select, text
+from sqlalchemy import select, text, update
 from sqlalchemy.orm import Session, selectinload
 
 from .ai_service import evaluate_submission_ai, generate_question_draft_ai, knowledge_chat_ai
@@ -51,18 +53,31 @@ from .seed import ensure_seed_data
 
 
 def _ensure_schema_columns() -> None:
-    """幂等补齐新增列（task_level / used_ai），保证既有 PostgreSQL 与 SQLite 库平滑升级零丢数。"""
+    """幂等补齐新增列，保证既有 PostgreSQL 与 SQLite 库平滑升级零丢数。"""
     with engine.begin() as conn:
         if engine.dialect.name == "postgresql":
             conn.execute(text("ALTER TABLE questions ADD COLUMN IF NOT EXISTS task_level VARCHAR(20) NOT NULL DEFAULT 'basic'"))
+            conn.execute(text("ALTER TABLE questions ADD COLUMN IF NOT EXISTS target_class_ids_json TEXT NOT NULL DEFAULT '[]'"))
             conn.execute(text("ALTER TABLE submissions ADD COLUMN IF NOT EXISTS used_ai BOOLEAN NOT NULL DEFAULT FALSE"))
+            conn.execute(text("ALTER TABLE kb_documents ADD COLUMN IF NOT EXISTS content_sha256 VARCHAR(64) NOT NULL DEFAULT ''"))
+            conn.execute(text("ALTER TABLE kb_documents ADD COLUMN IF NOT EXISTS version INTEGER NOT NULL DEFAULT 1"))
+            conn.execute(text("ALTER TABLE kb_documents ADD COLUMN IF NOT EXISTS parent_document_id INTEGER NULL"))
         elif engine.dialect.name == "sqlite":
             q_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(questions)")).all()}
             if q_cols and "task_level" not in q_cols:
                 conn.execute(text("ALTER TABLE questions ADD COLUMN task_level VARCHAR(20) NOT NULL DEFAULT 'basic'"))
+            if q_cols and "target_class_ids_json" not in q_cols:
+                conn.execute(text("ALTER TABLE questions ADD COLUMN target_class_ids_json TEXT NOT NULL DEFAULT '[]'"))
             s_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(submissions)")).all()}
             if s_cols and "used_ai" not in s_cols:
                 conn.execute(text("ALTER TABLE submissions ADD COLUMN used_ai BOOLEAN NOT NULL DEFAULT 0"))
+            d_cols = {row[1] for row in conn.execute(text("PRAGMA table_info(kb_documents)")).all()}
+            if d_cols and "content_sha256" not in d_cols:
+                conn.execute(text("ALTER TABLE kb_documents ADD COLUMN content_sha256 VARCHAR(64) NOT NULL DEFAULT ''"))
+            if d_cols and "version" not in d_cols:
+                conn.execute(text("ALTER TABLE kb_documents ADD COLUMN version INTEGER NOT NULL DEFAULT 1"))
+            if d_cols and "parent_document_id" not in d_cols:
+                conn.execute(text("ALTER TABLE kb_documents ADD COLUMN parent_document_id INTEGER NULL"))
 
 
 def _normalize_task_level(raw: str | None) -> str:
@@ -160,6 +175,7 @@ class QuestionIn(BaseModel):
     starter_code: str | None = None
     max_score: float = Field(default=100.0, gt=0, le=1000)
     task_level: str = "basic"
+    target_class_ids: list[int] = Field(default_factory=list)
     status: str | None = "draft"
     test_cases: list[TestCaseIn] = Field(default_factory=list)
     rubrics: list[RubricIn] = Field(default_factory=list)
@@ -192,11 +208,16 @@ class SubmitCodeBody(BaseModel):
     behavior_metrics: BehaviorMetricsIn | None = None
 
 
+class PreviewRunBody(BaseModel):
+    code_content: str = Field(..., min_length=1, max_length=100_000)
+
+
 class PublishReviewBody(BaseModel):
     final_score: float = Field(..., ge=0)
     teacher_feedback: str = ""
     expected_class_id: int | None = None
     expected_question_id: int | None = None
+    expected_submission_id: int | None = None
     allow_overwrite: bool = False
 
 
@@ -206,6 +227,7 @@ class BatchPublishItem(BaseModel):
     teacher_feedback: str = ""
     expected_class_id: int | None = None
     expected_question_id: int | None = None
+    expected_submission_id: int | None = None
 
 
 class BatchPublishBody(BaseModel):
@@ -224,6 +246,46 @@ def _iso(dt: datetime | None) -> str:
     if dt.tzinfo is None:
         dt = dt.replace(tzinfo=timezone.utc)
     return dt.isoformat()
+
+
+def _parse_target_class_ids(q: Question) -> list[int]:
+    raw = getattr(q, "target_class_ids_json", "[]") or "[]"
+    try:
+        arr = json.loads(raw)
+        if not isinstance(arr, list):
+            return []
+        out = sorted({int(x) for x in arr if isinstance(x, int) or (isinstance(x, str) and x.isdigit())})
+        return [cid for cid in out if cid > 0]
+    except Exception:
+        return []
+
+
+def _normalize_target_class_ids(db: Session, user: User, raw_ids: list[int] | None) -> list[int]:
+    if not raw_ids:
+        return []
+    cleaned = sorted({int(x) for x in raw_ids if int(x) > 0})
+    if not cleaned:
+        return []
+    existing = set(db.scalars(select(ClassGroup.id).where(ClassGroup.id.in_(cleaned))).all())
+    missing = [cid for cid in cleaned if cid not in existing]
+    if missing:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"指定的目标班级不存在：{missing}")
+    if user.role == "teacher":
+        owned = set(db.scalars(select(ClassGroup.id).where(ClassGroup.teacher_id == user.id)).all())
+        forbidden = [cid for cid in cleaned if cid not in owned]
+        if forbidden:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权向非本人授课班级定向发布题目")
+    return cleaned
+
+
+def _student_can_access_question(db: Session, user: User, q: Question) -> bool:
+    if user.role != "student":
+        return True
+    target_cids = _parse_target_class_ids(q)
+    if not target_cids:
+        return True
+    stu_cids = set(db.scalars(select(ClassStudent.class_id).where(ClassStudent.student_id == user.id)).all())
+    return bool(stu_cids & set(target_cids))
 
 
 def _serialize_question(q: Question, include_hidden: bool) -> dict[str, Any]:
@@ -267,6 +329,7 @@ def _serialize_question(q: Question, include_hidden: bool) -> dict[str, Any]:
         "starter_code": starter,
         "max_score": q.max_score,
         "task_level": _normalize_task_level(getattr(q, "task_level", "basic")),
+        "target_class_ids": _parse_target_class_ids(q),
         "status": q.status,
         "creator_id": q.creator_id,
         "created_at": _iso(q.created_at),
@@ -333,6 +396,8 @@ def _serialize_submission(
         "published": published,
         "final_score": rev.final_score if published else None,
         "teacher_feedback": rev.teacher_feedback if published else "",
+        "reviewer_id": rev.reviewer_id if published else None,
+        "reviewed_at": _iso(rev.reviewed_at) if published else "",
         "test_score": sub.test_score,
         "test_log": sub.test_log,
         "ai_suggested_score": rev.ai_suggested_score if rev else None,
@@ -385,6 +450,8 @@ def _serialize_review(rev: SubmissionReview, class_map: dict[int, int] | None = 
         "criterion_scores": crit_scores,
         "final_score": rev.final_score if published else None,
         "teacher_feedback": rev.teacher_feedback if published else "",
+        "reviewer_id": rev.reviewer_id if published else None,
+        "reviewed_at": _iso(rev.reviewed_at) if published else "",
     }
 
 
@@ -646,6 +713,9 @@ def create_knowledge_base(
     }
 
 
+_kb_upload_lock = threading.Lock()
+
+
 @app.get("/api/documents/kb/{kb_id}")
 def list_kb_documents(
     kb_id: int,
@@ -661,6 +731,9 @@ def list_kb_documents(
                 "filename": d.filename,
                 "filetype": d.filetype,
                 "status": d.status,
+                "version": int(getattr(d, "version", 1) or 1),
+                "parent_document_id": getattr(d, "parent_document_id", None),
+                "content_sha256": getattr(d, "content_sha256", "") or "",
                 "uploader_id": d.uploader_id,
                 "created_at": _iso(d.created_at),
             }
@@ -673,6 +746,7 @@ def list_kb_documents(
 async def upload_kb_document(
     kb_id: int = Form(...),
     file: UploadFile = File(...),
+    duplicate_action: str = Form(default=""),
     user: User = Depends(require_roles("admin", "teacher")),
     db: Session = Depends(get_db),
 ):
@@ -680,28 +754,104 @@ async def upload_kb_document(
     if not kb:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="目标知识库不存在")
     raw_bytes = await file.read()
+    filename = (file.filename or "document.txt").strip() or "document.txt"
     try:
-        ftype, text = extract_document_text(file.filename or "document.txt", raw_bytes)
+        ftype, text = extract_document_text(filename, raw_bytes)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
-    doc = KBDocument(
-        kb_id=kb.id,
-        filename=file.filename or "document.txt",
-        filetype=ftype,
-        status="ready",
-        content_text=text,
-        uploader_id=user.id,
-    )
-    db.add(doc)
-    db.commit()
-    db.refresh(doc)
+    action = (duplicate_action or "").strip().lower()
+    if action not in {"", "keep_both", "new_version"}:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="不支持的重复处理选项")
+    content_hash = hashlib.sha256(text.strip().encode("utf-8")).hexdigest()
+
+    with _kb_upload_lock:
+        existing_docs = db.scalars(
+            select(KBDocument).where(KBDocument.kb_id == kb.id).order_by(KBDocument.id.desc())
+        ).all()
+        backfilled = False
+        for d in existing_docs:
+            if not (getattr(d, "content_sha256", "") or ""):
+                d.content_sha256 = hashlib.sha256((d.content_text or "").strip().encode("utf-8")).hexdigest()
+                backfilled = True
+        if backfilled:
+            db.flush()
+
+        same_content_docs = [d for d in existing_docs if d.content_sha256 == content_hash]
+        same_name_docs = [d for d in existing_docs if d.filename.strip().lower() == filename.lower()]
+
+        if same_content_docs and action != "keep_both":
+            first = same_content_docs[0]
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail={
+                    "message": f"当前知识库已存在内容完全相同的文档「{first.filename}」（编号 #{first.id}），已拦截重复入库。",
+                    "conflict_type": "same_content",
+                    "existing_documents": [
+                        {
+                            "id": d.id,
+                            "filename": d.filename,
+                            "version": int(getattr(d, "version", 1) or 1),
+                            "uploader_id": d.uploader_id,
+                            "created_at": _iso(d.created_at),
+                        }
+                        for d in same_content_docs[:5]
+                    ],
+                },
+            )
+
+        version_no = 1
+        parent_doc_id = None
+        if same_name_docs:
+            latest_same_name = same_name_docs[0]
+            next_version = max(int(getattr(d, "version", 1) or 1) for d in same_name_docs) + 1
+            if action != "new_version":
+                raise HTTPException(
+                    status_code=status.HTTP_409_CONFLICT,
+                    detail={
+                        "message": f"当前知识库已存在同名文档「{latest_same_name.filename}」（当前 v{latest_same_name.version or 1}，编号 #{latest_same_name.id}），内容有更新。",
+                        "conflict_type": "same_filename_new_content",
+                        "next_version": next_version,
+                        "existing_documents": [
+                            {
+                                "id": d.id,
+                                "filename": d.filename,
+                                "version": int(getattr(d, "version", 1) or 1),
+                                "uploader_id": d.uploader_id,
+                                "created_at": _iso(d.created_at),
+                            }
+                            for d in same_name_docs[:5]
+                        ],
+                    },
+                )
+            version_no = next_version
+            parent_doc_id = latest_same_name.id
+
+        doc = KBDocument(
+            kb_id=kb.id,
+            filename=filename,
+            filetype=ftype,
+            status="ready",
+            content_text=text,
+            content_sha256=content_hash,
+            version=version_no,
+            parent_document_id=parent_doc_id,
+            uploader_id=user.id,
+        )
+        db.add(doc)
+        db.commit()
+        db.refresh(doc)
+
     return {
         "id": doc.id,
         "kb_id": doc.kb_id,
         "filename": doc.filename,
         "filetype": doc.filetype,
         "status": doc.status,
+        "version": doc.version,
+        "parent_document_id": doc.parent_document_id,
+        "content_sha256": doc.content_sha256,
+        "uploader_id": doc.uploader_id,
         "created_at": _iso(doc.created_at),
     }
 
@@ -776,6 +926,12 @@ def list_questions(
     if user.role == "student":
         stmt = stmt.where(Question.status == "published")
     questions = db.scalars(stmt).all()
+    if user.role == "student":
+        stu_cids = set(db.scalars(select(ClassStudent.class_id).where(ClassStudent.student_id == user.id)).all())
+        questions = [
+            q for q in questions
+            if (not _parse_target_class_ids(q)) or bool(stu_cids & set(_parse_target_class_ids(q)))
+        ]
     include_hidden = user.role in {"admin", "teacher"}
     return {"items": [_serialize_question(q, include_hidden=include_hidden) for q in questions]}
 
@@ -846,6 +1002,7 @@ def create_question(
     starter = body.starter_code or (
         f"def {ep}(arg):\n    # 在此处编写你的 Python 代码\n    pass\n" if ep else "# 在此处编写你的 Python 代码\n"
     )
+    target_cids = _normalize_target_class_ids(db, user, body.target_class_ids)
     q = Question(
         title=body.title.strip(),
         description=body.description.strip(),
@@ -855,6 +1012,7 @@ def create_question(
         starter_code=starter,
         max_score=float(body.max_score),
         task_level=_normalize_task_level(body.task_level),
+        target_class_ids_json=json.dumps(target_cids),
         status=st,
         creator_id=user.id,
     )
@@ -1026,12 +1184,100 @@ def issue_question_attempt_token(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="题目不存在")
     if user.role == "student" and q.status != "published":
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="该题目当前未开放作答")
+    if user.role == "student" and not _student_can_access_question(db, user, q):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="该题目未面向你所在班级发布")
     level = _normalize_task_level(getattr(q, "task_level", "basic"))
     return {
         "attempt_token": _issue_attempt_token(user.id, q.id),
         "question_id": q.id,
         "task_level": level,
         "min_duration_sec": settings.challenge_min_duration_sec if level == "challenge" else 0.0,
+    }
+
+
+@app.post("/api/questions/{question_id}/preview-run")
+def preview_run_public_samples(
+    question_id: int,
+    body: PreviewRunBody,
+    user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """F5：独立公开样例预览通道，不落库、不计提交次数、绝不接触隐藏用例。"""
+    q = db.scalar(
+        select(Question)
+        .options(selectinload(Question.test_cases))
+        .where(Question.id == question_id)
+    )
+    if not q:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="题目不存在")
+    if user.role == "student":
+        if q.status != "published":
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="该题目当前未开放预览")
+        if not _student_can_access_question(db, user, q):
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="该题目未面向你所在班级发布")
+
+    public_cases = [c for c in q.test_cases if not c.is_hidden]
+    case_dicts = [
+        {
+            "description": c.description or f"样例 {idx + 1}",
+            "input_data": c.input_data,
+            "expected_output": c.expected_output,
+            "is_hidden": False,
+        }
+        for idx, c in enumerate(public_cases)
+    ]
+    sbx = run_python_sandbox(
+        code=body.code_content,
+        test_cases=case_dicts,
+        max_score=q.max_score,
+        entry_point=q.entry_point,
+    )
+    if sbx.case_results:
+        formatted = []
+        for idx, r in enumerate(sbx.case_results):
+            c = case_dicts[idx] if idx < len(case_dicts) else {}
+            err_msg = str(r.get("error") or "")
+            if not err_msg and r.get("returned_none_with_print"):
+                err_msg = "函数返回了 None，请使用 return 返回结果而非仅 print"
+            formatted.append(
+                {
+                    "label": c.get("description") or f"样例 {idx + 1}",
+                    "input": c.get("input_data", ""),
+                    "expected": c.get("expected_output", ""),
+                    "actual": str(r.get("actual") if r.get("actual") is not None else ""),
+                    "stdout": str(r.get("stdout") or ""),
+                    "passed": bool(r.get("passed")),
+                    "error": err_msg,
+                }
+            )
+    else:
+        formatted = [
+            {
+                "label": c.get("description") or f"样例 {idx + 1}",
+                "input": c.get("input_data", ""),
+                "expected": c.get("expected_output", ""),
+                "actual": "",
+                "stdout": "",
+                "passed": False,
+                "error": sbx.log,
+            }
+            for idx, c in enumerate(case_dicts)
+        ] or [
+            {
+                "label": "公开样例",
+                "input": "",
+                "expected": "",
+                "actual": "",
+                "stdout": "",
+                "passed": sbx.status == "passed",
+                "error": "" if sbx.status == "passed" else sbx.log,
+            }
+        ]
+    return {
+        "mode": "server_preview",
+        "counts_as_submission": False,
+        "status": sbx.status,
+        "results": formatted,
     }
 
 
@@ -1063,6 +1309,8 @@ async def submit_code(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="题目不存在")
     if q.status != "published":
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="该题目当前未开放提交")
+    if user.role == "student" and not _student_can_access_question(db, user, q):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="该题目未面向你所在班级发布，无法提交")
 
     q_level = _normalize_task_level(getattr(q, "task_level", "basic"))
     if q_level == "challenge":
@@ -1208,6 +1456,36 @@ def get_submission_result_path(
     return _build_submission_result(submission_id, user, db)
 
 
+def _submission_version_maps(
+    db: Session,
+    *,
+    student_ids: set[int] | None = None,
+    question_id: int | None = None,
+) -> tuple[dict[tuple[int, int], int], dict[int, int], dict[tuple[int, int], int]]:
+    """
+    先按 (student_id, question_id) 全量统计提交版本（不先过滤 pending）：
+    返回 (latest_sub_id_by_pair, version_no_by_sub_id, total_subs_by_pair)。
+    """
+    stmt = select(Submission.id, Submission.student_id, Submission.question_id).order_by(Submission.id.asc())
+    if student_ids is not None:
+        if not student_ids:
+            return {}, {}, {}
+        stmt = stmt.where(Submission.student_id.in_(student_ids))
+    if question_id is not None:
+        stmt = stmt.where(Submission.question_id == question_id)
+    rows = db.execute(stmt).all()
+    latest_sub_by_pair: dict[tuple[int, int], int] = {}
+    version_no_by_sub_id: dict[int, int] = {}
+    total_by_pair: dict[tuple[int, int], int] = {}
+    for sub_id, sid, qid in rows:
+        pair = (sid, qid)
+        ver = total_by_pair.get(pair, 0) + 1
+        total_by_pair[pair] = ver
+        version_no_by_sub_id[sub_id] = ver
+        latest_sub_by_pair[pair] = sub_id
+    return latest_sub_by_pair, version_no_by_sub_id, total_by_pair
+
+
 @app.get("/api/questions/reviews/pending")
 def list_pending_reviews(
     latest_only: bool = False,
@@ -1243,24 +1521,34 @@ def list_pending_reviews(
             continue
         scoped.append(r)
 
-    # 统计每生每题最新提交与待审版本数（scoped 已按 id desc 排好序）
-    pair_counts: dict[tuple[int, int], int] = {}
-    latest_rev_id_by_pair: dict[tuple[int, int], int] = {}
+    # F1 核心修复：先确定每生每题的全局最新提交版本（含已发布与待审），再判断是否待审，
+    # 防止第 6 版发布后第 5 版旧稿重新回流为“最新待审”。
+    scoped_sids = {r.submission.student_id for r in scoped if r.submission}
+    latest_sub_by_pair, version_no_by_sub_id, total_by_pair = _submission_version_maps(
+        db,
+        student_ids=scoped_sids,
+        question_id=question_id,
+    )
+
+    pair_pending_counts: dict[tuple[int, int], int] = {}
     for r in scoped:
         pair = (r.submission.student_id, r.submission.question_id)
-        pair_counts[pair] = pair_counts.get(pair, 0) + 1
-        latest_rev_id_by_pair.setdefault(pair, r.id)
+        pair_pending_counts[pair] = pair_pending_counts.get(pair, 0) + 1
 
     items = []
     for r in scoped:
-        pair = (r.submission.student_id, r.submission.question_id)
-        is_latest = latest_rev_id_by_pair.get(pair) == r.id
+        sub = r.submission
+        pair = (sub.student_id, sub.question_id)
+        is_latest = latest_sub_by_pair.get(pair) == sub.id
         if latest_only and not is_latest:
             continue
         row = _serialize_review(r, class_map=cmap)
-        row["class_ids"] = sorted(all_cids_map.get(r.submission.student_id, set()))
+        row["class_ids"] = sorted(all_cids_map.get(sub.student_id, set()))
         row["is_latest_for_student_question"] = is_latest
-        row["student_question_pending_count"] = pair_counts[pair]
+        row["submission_version"] = version_no_by_sub_id.get(sub.id, 1)
+        row["total_submissions_for_student_question"] = total_by_pair.get(pair, 1)
+        row["student_question_pending_count"] = 1 if is_latest else 0
+        row["student_question_historical_pending_count"] = pair_pending_counts[pair]
         items.append(row)
     return {"items": items}
 
@@ -1288,6 +1576,7 @@ def get_review_detail(
 
 
 def _apply_publish_review(
+    db: Session,
     rev: SubmissionReview,
     final_score: float,
     teacher_feedback: str,
@@ -1296,14 +1585,23 @@ def _apply_publish_review(
     allow_overwrite: bool = False,
     expected_class_id: int | None = None,
     expected_question_id: int | None = None,
+    expected_submission_id: int | None = None,
     student_class_ids: set[int] | None = None,
 ) -> None:
+    sub = rev.submission
+    if not sub:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="关联提交记录不存在")
     if rev.status == "published" and not allow_overwrite:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="该提交已由教师确认发布，请刷新列表核对最新状态，避免重复覆盖",
         )
-    if expected_question_id is not None and (not rev.submission or rev.submission.question_id != expected_question_id):
+    if expected_submission_id is not None and sub.id != expected_submission_id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="提交版本与预览快照不一致，请刷新待复核队列后重试",
+        )
+    if expected_question_id is not None and sub.question_id != expected_question_id:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="目标复核记录不属于当前筛选题目，已拦截发布",
@@ -1313,17 +1611,53 @@ def _apply_publish_review(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="目标复核记录不属于当前筛选班级，已拦截发布",
         )
-    max_sc = rev.submission.question.max_score if (rev.submission and rev.submission.question) else 100.0
+    # F1 服务端强制校验：禁止发布历史旧版本（无论单条还是批量、旧页面或重放请求）
+    latest_sub_id = db.scalar(
+        select(Submission.id)
+        .where(Submission.student_id == sub.student_id, Submission.question_id == sub.question_id)
+        .order_by(Submission.id.desc())
+        .limit(1)
+    )
+    if latest_sub_id is not None and sub.id != latest_sub_id:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"该提交(#{sub.id})为历史旧稿，该生该题最新提交为 #{latest_sub_id}，历史版本只读且禁止再次发布",
+        )
+
+    max_sc = sub.question.max_score if sub.question else 100.0
     if final_score < 0 or final_score > max_sc:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail=f"最终分数必须在 0 到 {max_sc:g} 之间",
         )
-    rev.final_score = round(float(final_score), 1)
-    rev.teacher_feedback = teacher_feedback.strip()
+    rounded_score = round(float(final_score), 1)
+    clean_feedback = teacher_feedback.strip()
+    now_ts = utcnow()
+    # 原子条件更新防并发双发：当 allow_overwrite=False 时仅允许从非 published 状态迁移一次
+    upd = (
+        update(SubmissionReview)
+        .where(SubmissionReview.id == rev.id)
+        .values(
+            final_score=rounded_score,
+            teacher_feedback=clean_feedback,
+            status="published",
+            reviewer_id=reviewer_id,
+            reviewed_at=now_ts,
+        )
+    )
+    if not allow_overwrite:
+        upd = upd.where(SubmissionReview.status != "published")
+    res = db.execute(upd)
+    if res.rowcount != 1:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="该提交已由其他教师或并发请求确认发布，请刷新列表核对最新状态",
+        )
+    rev.final_score = rounded_score
+    rev.teacher_feedback = clean_feedback
     rev.status = "published"
     rev.reviewer_id = reviewer_id
-    rev.reviewed_at = utcnow()
+    rev.reviewed_at = now_ts
 
 
 @app.post("/api/questions/reviews/batch-publish")
@@ -1364,6 +1698,7 @@ def batch_publish_reviews(
         exp_qid = item.expected_question_id if item.expected_question_id is not None else body.expected_question_id
         try:
             _apply_publish_review(
+                db,
                 rev,
                 item.final_score,
                 item.teacher_feedback,
@@ -1371,12 +1706,13 @@ def batch_publish_reviews(
                 allow_overwrite=body.allow_overwrite,
                 expected_class_id=exp_cid,
                 expected_question_id=exp_qid,
+                expected_submission_id=item.expected_submission_id,
                 student_class_ids=all_cids_map.get(sub.student_id, set()),
             )
             seen_pairs.add(pair)
-            results.append({"review_id": item.review_id, "ok": True, "final_score": rev.final_score})
+            results.append({"review_id": item.review_id, "submission_id": sub.id, "ok": True, "final_score": rev.final_score})
         except HTTPException as exc:
-            results.append({"review_id": item.review_id, "ok": False, "error": str(exc.detail)})
+            results.append({"review_id": item.review_id, "submission_id": sub.id, "ok": False, "error": str(exc.detail)})
     db.commit()
     return {"results": results}
 
@@ -1403,6 +1739,7 @@ def publish_review(
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="无权发布非本人授课班级学生的成绩")
     all_cids_map = _student_all_classes_map(db)
     _apply_publish_review(
+        db,
         rev,
         body.final_score,
         body.teacher_feedback,
@@ -1410,6 +1747,7 @@ def publish_review(
         allow_overwrite=body.allow_overwrite,
         expected_class_id=body.expected_class_id,
         expected_question_id=body.expected_question_id,
+        expected_submission_id=body.expected_submission_id,
         student_class_ids=all_cids_map.get(rev.submission.student_id, set()) if rev.submission else set(),
     )
     db.commit()
@@ -1435,6 +1773,8 @@ def get_question_detail(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="题目不存在")
     if user.role == "student" and q.status == "draft":
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="题目尚未发布")
+    if user.role == "student" and not _student_can_access_question(db, user, q):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="该题目未面向你所在班级发布")
     return _serialize_question(q, include_hidden=(user.role in {"admin", "teacher"}))
 
 
@@ -1442,7 +1782,7 @@ def get_question_detail(
 def update_question(
     question_id: int,
     body: QuestionIn,
-    _user: User = Depends(require_roles("admin", "teacher")),
+    user: User = Depends(require_roles("admin", "teacher")),
     db: Session = Depends(get_db),
 ):
     q = db.scalar(
@@ -1465,6 +1805,8 @@ def update_question(
         q.starter_code = f"def {ep}(arg):\n    # 在此处编写你的 Python 代码\n    pass\n"
     q.max_score = float(body.max_score)
     q.task_level = _normalize_task_level(body.task_level)
+    target_cids = _normalize_target_class_ids(db, user, body.target_class_ids)
+    q.target_class_ids_json = json.dumps(target_cids)
     if body.status and body.status.strip().lower() in {"draft", "published", "closed"}:
         q.status = body.status.strip().lower()
     if q.status == "published":

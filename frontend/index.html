@@ -26,6 +26,9 @@
   <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 5.5A1.5 1.5 0 0 1 5.5 4H11v16H5.5A1.5 1.5 0 0 1 4 18.5zM20 5.5A1.5 1.5 0 0 0 18.5 4H13v16h5.5a1.5 1.5 0 0 0 1.5-1.5z"/></symbol>
   <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></symbol>
   <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3 2"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/></symbol>
+  <symbol id="i-more" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1.2"/><circle cx="19" cy="12" r="1.2"/><circle cx="5" cy="12" r="1.2"/></symbol>
   <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.5-4.5L3 9"/><path d="M3 4v5h5M4 13a8 8 0 0 0 14.5 4.5L21 15"/><path d="M21 20v-5h-5"/></symbol>
   <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></symbol>
   <symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
@@ -137,6 +140,9 @@
     <nav class="nav-links" id="roleNavLinks" aria-label="主导航"></nav>
     <div class="nav-right" id="navActions">
       <span class="mode-pill live" id="serverStatusPill">已连接后端</span>
+      <button class="icon-btn" id="themeToggleBtn" type="button" title="切换浅色 / 深色主题" aria-label="切换浅色 / 深色主题">
+        <svg class="ic" id="themeToggleIcon"><use href="#i-moon"/></svg>
+      </button>
       <button class="icon-btn" id="refreshBtn" title="同步最新数据" aria-label="同步最新数据">
         <svg class="ic"><use href="#i-refresh"/></svg>
       </button>
@@ -162,30 +168,20 @@
 
 <!-- 学生端：首页 -->
 <section class="view" data-view="s-home" data-role="student">
-  <div class="hero">
-    <div class="hero-glow"></div>
-    <svg class="hero-lines" viewBox="0 0 800 560" preserveAspectRatio="none" aria-hidden="true">
-      <defs>
-        <linearGradient id="lg1" x1="0" x2="1" y1="0" y2="0">
-          <stop offset="0" stop-color="#0a59f7" stop-opacity="0"/>
-          <stop offset=".55" stop-color="#5c8dff" stop-opacity=".9"/>
-          <stop offset="1" stop-color="#b9a6ff" stop-opacity="0"/>
-        </linearGradient>
-      </defs>
-      <g fill="none" stroke="url(#lg1)" stroke-width="1">
-        <path d="M0 470 C 220 460, 360 330, 520 250 S 760 120, 820 60"/>
-        <path d="M0 486 C 235 474, 375 350, 535 268 S 768 142, 820 88" opacity=".7"/>
-        <path d="M0 502 C 250 488, 390 370, 550 286 S 775 164, 820 116" opacity=".45"/>
-      </g>
-    </svg>
+  <div class="hero s-hero-modern">
     <div class="wrap">
-      <span class="eyebrow" id="sHeroEyebrow">学生学习空间</span>
-      <h1 id="sHeroTitle">正在同步任务…</h1>
-      <p class="hero-sub" id="sHeroSub"></p>
-      <div class="hero-actions">
-        <a class="btn btn-light btn-lg" id="sHeroContinue" href="#/s-tasks">查看课程任务 <svg class="ic"><use href="#i-arrow"/></svg></a>
-        <a class="btn btn-ghost-dark btn-lg" href="#/s-feedback">查看评价反馈</a>
-        <a class="btn btn-ghost-dark btn-lg" href="#/s-profile"><svg class="ic sm"><use href="#i-spark"/></svg>学习情况 AI 评价</a>
+      <div class="s-hero-top">
+        <div class="s-hero-main">
+          <span class="eyebrow" id="sHeroEyebrow" hidden>学生学习空间</span>
+          <h1 id="sHeroTitle">正在同步任务…</h1>
+          <p class="hero-sub" id="sHeroSub"></p>
+          <div class="hero-actions">
+            <a class="btn btn-primary btn-lg" id="sHeroContinue" href="#/s-tasks">查看课程任务 <svg class="ic"><use href="#i-arrow"/></svg></a>
+            <a class="btn btn-ghost btn-lg" href="#/s-feedback">查看评价反馈</a>
+            <a class="btn btn-ghost btn-lg" href="#/s-profile"><svg class="ic sm"><use href="#i-spark"/></svg>学习情况 AI 评价</a>
+          </div>
+        </div>
+        <div class="s-resume-slot" id="sResumeCard"></div>
       </div>
       <div class="hero-stats" id="sHeroStats"></div>
     </div>
@@ -193,9 +189,17 @@
 
   <div class="wrap">
     <div class="section">
-      <div class="section-head">
-        <div><h2>已发布任务</h2><p>由教师端实时发布的 Python 编程任务</p></div>
-        <a class="link" href="#/s-tasks">全部任务 <svg class="ic sm"><use href="#i-arrow"/></svg></a>
+      <div class="section-head s-home-tasks-head">
+        <div><h2>课程任务</h2><p>按状态快速定位当前需要完成的任务</p></div>
+        <div class="s-home-head-right">
+          <div class="seg" id="sHomeFilterSeg" role="group" aria-label="按任务状态筛选">
+            <button type="button" class="on" data-hs="all">全部</button>
+            <button type="button" data-hs="todo">待完成</button>
+            <button type="button" data-hs="review">待复核</button>
+            <button type="button" data-hs="passed">已出分</button>
+          </div>
+          <a class="link" href="#/s-tasks">全部任务 <svg class="ic sm"><use href="#i-arrow"/></svg></a>
+        </div>
       </div>
       <div class="todo-grid" id="sTodoGrid"></div>
     </div>
@@ -300,6 +304,9 @@
       </div>
     </div>
 
+    <!-- 拖拽分隔条：左右调整题面与编辑器宽度 -->
+    <div class="ws-resizer-x" id="wsResizerX" role="separator" aria-orientation="vertical" aria-label="拖动调整题面与编辑器宽度" tabindex="0"></div>
+
     <!-- 中：代码编辑器 -->
     <div class="pane editor-pane" id="workspaceEditor">
       <div class="ed-bar">
@@ -307,15 +314,26 @@
         <span class="ed-saved" id="edSaved">本地草稿自动保存</span>
         <div class="ed-tools">
           <button type="button" class="mobile-indent" id="indentCodeBtn">缩进</button>
-          <button id="resetCodeBtn"><svg class="ic sm"><use href="#i-refresh"/></svg>重置模板</button>
           <button id="aiToggle"><svg class="ic sm"><use href="#i-spark"/></svg>AI 辅导</button>
+          <div class="ed-more-wrap" id="edMoreWrap">
+            <button type="button" id="edMoreBtn" aria-haspopup="menu" aria-expanded="false" title="更多编辑器操作">
+              <svg class="ic sm"><use href="#i-more"/></svg>更多<span class="ed-more-dot" id="edMoreDot" hidden></span>
+            </button>
+            <div class="ed-more-menu" id="edMoreMenu" role="menu" hidden>
+              <button type="button" role="menuitem" id="restoreDraftBtn" hidden disabled><svg class="ic sm"><use href="#i-refresh"/></svg>恢复重置前草稿</button>
+              <button type="button" role="menuitem" id="newRoundBtn" title="开启新的独立作答轮次（历史提交记录不受影响）">开启新轮</button>
+              <button type="button" role="menuitem" id="resetCodeBtn"><svg class="ic sm"><use href="#i-refresh"/></svg>重置模板</button>
+            </div>
+          </div>
         </div>
       </div>
-      <div class="code-editor-wrap">
+      <div class="code-editor-wrap" id="codeEditorWrap">
         <div class="code-gutter" id="codeGutter" aria-hidden="true">1</div>
         <textarea class="code-input" id="codeInput" aria-label="Python 代码" wrap="off" spellcheck="false" autocapitalize="off" autocorrect="off" placeholder="# 在此处编写你的 Python 代码"></textarea>
       </div>
-      <div class="console">
+      <!-- 拖拽分隔条：上下调整编辑器与控制台高度 -->
+      <div class="ws-resizer-y" id="wsResizerY" role="separator" aria-orientation="horizontal" aria-label="拖动调整代码区与运行结果高度" tabindex="0"></div>
+      <div class="console" id="wsConsole">
         <div class="tabs" data-tabs="con">
           <button class="on" data-t="run">试运行预览</button>
           <button data-t="sub">提交与评测结果</button>
@@ -725,6 +743,10 @@
         </div>
       </div>
       <div class="field">
+        <label>面向班级（不勾选则面向全部班级）</label>
+        <div id="qTargetClassesBox" class="check-grid" style="display:flex;flex-wrap:wrap;gap:10px;padding:8px 10px;border:1px solid var(--line);border-radius:10px;background:#fafbfd"></div>
+      </div>
+      <div class="field">
         <label for="qDesc">题目描述 *</label>
         <textarea id="qDesc" rows="3" placeholder="清晰描述题目背景与输入输出说明" required></textarea>
       </div>
@@ -908,8 +930,8 @@
     <p class="modal-sub" id="submitBlockMsg" style="color:var(--err);font-weight:600;margin-top:4px"></p>
     <p class="modal-sub" id="submitBlockHint" style="margin-top:8px"></p>
     <div class="modal-actions">
-      <button class="btn btn-ghost" type="button" data-close-modal="submitBlockModal">我知道了</button>
-      <button class="btn btn-primary" type="button" id="submitBlockResetBtn" hidden>清空草稿并重新独立作答</button>
+      <button class="btn btn-primary" type="button" id="submitBlockKeepBtn" data-close-modal="submitBlockModal">返回编辑器（保留草稿）</button>
+      <button class="btn btn-ghost" type="button" id="submitBlockResetBtn" hidden disabled aria-hidden="true">重新开始独立作答…</button>
     </div>
   </div>
 </div>

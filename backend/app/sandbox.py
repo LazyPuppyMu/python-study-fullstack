@@ -5,7 +5,7 @@ import json
 import subprocess
 import sys
 import tempfile
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 from .config import settings
@@ -48,6 +48,7 @@ class SandboxResult:
     hidden_total: int = 0
     return_none_with_print: bool = False
     security_warning: str = ""
+    case_results: list[dict] = field(default_factory=list)
 
 
 RUNNER_SCRIPT = r'''
@@ -480,4 +481,5 @@ def run_python_sandbox(
         hidden_total=hid_total,
         return_none_with_print=any_none_print,
         security_warning=sec_warn,
+        case_results=results,
     )
