@@ -309,6 +309,280 @@ def main() -> None:
                 assert ratio >= 4.5, f"{name} ({fg} on {bg}) 对比度不足: {ratio:.4f}"
                 print(f"[PASS F7] {name}: {fg} on {bg} = {ratio:.4f}:1 (>= 4.5)")
 
+            # =========================================================
+            # F8: 侧边栏 AI 辅导上下文感知（眼睛）+ 自动公开样例沙箱试跑（手）+ 隐私/挑战题护栏
+            # =========================================================
+            sub_cnt_before_ai = len(client.get("/api/questions/my-submissions", headers=sa_h).json()["items"])
+
+            # 1) 旧版契约 {kb_id, query} 向后兼容
+            r_legacy = client.post(
+                "/api/knowledge/chat",
+                headers=sa_h,
+                json={"kb_id": kb1, "query": "什么是列表推导式？"},
+            )
+            assert r_legacy.status_code == 200 and len(r_legacy.json()["answer"]) > 10
+            assert "run_summary" not in r_legacy.json()
+
+            # 2) 空模板直接点「给我下一步思路提示」-> 跳过沙箱但识别题面与入口函数
+            r_starter = client.post(
+                "/api/knowledge/chat",
+                headers=sa_h,
+                json={
+                    "kb_id": kb1,
+                    "query": "给我下一步思路提示",
+                    "question_id": qid,
+                    "code_content": "def count_pass(scores):\n    pass\n",
+                },
+            )
+            assert r_starter.status_code == 200, r_starter.text
+            d_starter = r_starter.json()
+            assert d_starter["run_summary"]["executed_by"] == "skipped"
+            assert "统计及格人数" in d_starter["answer"] and "count_pass" in d_starter["answer"]
+
+            # 3) 学生写了错解（> 60 漏掉等号）且没点运行样例 -> 后端自动试跑公开样例（不碰隐藏用例）
+            r_auto = client.post(
+                "/api/knowledge/chat",
+                headers=sa_h,
+                json={
+                    "kb_id": kb1,
+                    "query": "为什么测试没通过",
+                    "question_id": qid,
+                    "code_content": "def count_pass(scores):\n    return sum(1 for x in scores if x > 60)\n",
+                },
+            )
+            assert r_auto.status_code == 200, r_auto.text
+            d_auto = r_auto.json()
+            rs = d_auto["run_summary"]
+            assert rs["executed_by"] == "server_auto"
+            assert rs["total_count"] == 1 and rs["passed_count"] == 0, f"仅应运行1个公开样例，绝不碰隐藏用例: {rs}"
+            assert "[59, 60, 80]" in d_auto["answer"] and "隐藏-空列表" not in d_auto["answer"]
+
+            # 4) 只 print 不 return -> 自动识别 return_none_with_print
+            r_none = client.post(
+                "/api/knowledge/chat",
+                headers=sa_h,
+                json={
+                    "kb_id": kb1,
+                    "query": "给我下一步思路提示",
+                    "question_id": qid,
+                    "code_content": "def count_pass(scores):\n    print(sum(1 for x in scores if x >= 60))\n",
+                },
+            )
+            assert r_none.status_code == 200
+            d_none = r_none.json()
+            assert d_none["run_summary"]["return_none_with_print"] is True
+            assert "return" in d_none["answer"]
+
+            # 5) 复用前端缓存的试运行结果 -> executed_by == client_cache
+            r_cached = client.post(
+                "/api/knowledge/chat",
+                headers=sa_h,
+                json={
+                    "kb_id": kb1,
+                    "query": "帮我检查逻辑边界",
+                    "question_id": qid,
+                    "code_content": "def count_pass(scores):\n    return sum(1 for x in scores if x >= 60)\n",
+                    "client_run": {
+                        "mode": "pyodide",
+                        "code_matched": True,
+                        "results": [
+                            {"label": "公开-含60边界", "input": "[59, 60, 80]", "expected": "2", "actual": "2", "passed": True, "error": ""}
+                        ],
+                    },
+                },
+            )
+            assert r_cached.status_code == 200
+            assert r_cached.json()["run_summary"]["executed_by"] == "client_cache"
+            assert r_cached.json()["run_summary"]["passed_count"] == 1
+
+            # 6) 跨班未授权学生访问该题 AI 辅导 -> 403
+            r_unauth = client.post(
+                "/api/knowledge/chat",
+                headers=sb_h,
+                json={"kb_id": kb1, "query": "帮我看看", "question_id": qid},
+            )
+            assert r_unauth.status_code == 403
+
+            # 7) 挑战题后端硬拦截 AI 辅导 -> 400
+            r_ch_q = client.post(
+                "/api/questions/",
+                headers=tch_h,
+                json={
+                    "title": "挑战题-禁止AI辅导",
+                    "description": "独立实现",
+                    "requirement": "禁止AI",
+                    "entry_point": "solo_fn",
+                    "task_level": "challenge",
+                    "target_class_ids": [ca_id],
+                    "status": "published",
+                    "test_cases": [{"input_data": "1", "expected_output": "1", "is_hidden": False}],
+                    "rubrics": [{"criterion": "正确性", "score": 100, "type": "logic"}],
+                },
+            )
+            assert r_ch_q.status_code == 201
+            ch_qid = r_ch_q.json()["id"]
+            r_ch_chat = client.post(
+                "/api/knowledge/chat",
+                headers=sa_h,
+                json={"kb_id": kb1, "query": "给我提示", "question_id": ch_qid},
+            )
+            assert r_ch_chat.status_code == 400
+
+            # 8) 自动试跑绝不产生额外正式提交记录
+            sub_cnt_after_ai = len(client.get("/api/questions/my-submissions", headers=sa_h).json()["items"])
+            assert sub_cnt_after_ai == sub_cnt_before_ai
+            print("[PASS F8] 侧边栏 AI 辅导上下文感知、自动公开样例试跑、隐藏用例隔离、跨班403与挑战题400拦截全部通过")
+
+            # =========================================================
+            # F9: 脚本精简标注 + 逐行白话建议 + 48h学生复议 + 邀请码扫码注册入班 + Excel批量导入
+            # =========================================================
+            # F9-1: 模拟 GPT Computer Use 触发重复暴涨预警 -> 精简去重 + script_suspected 徽章 + 行级白话建议
+            r_bot = client.post(
+                "/api/questions/submit",
+                headers=sa_h,
+                json={
+                    "question_id": qid,
+                    "code_content": "def count_pass(scores):\n    print(sum(1 for x in scores if x >= 60))\n",
+                    "used_ai": False,
+                    "behavior_metrics": {
+                        "burst_count": 134,
+                        "tab_switch_count": 1,
+                        "anomaly_note": "2 秒内累计异常暴涨 +74 字符；2 秒内累计异常暴涨 +75 字符；2 秒内累计异常暴涨 +76 字符",
+                    },
+                },
+            )
+            assert r_bot.status_code == 201, r_bot.text
+            bot_sub = r_bot.json()
+            assert len(bot_sub["ai_line_suggestions"]) >= 1
+            assert bot_sub["ai_line_suggestions"][0]["line"] == 2
+            rev_bot = client.get(f"/api/questions/reviews/{bot_sub['review_id']}", headers=tch_h).json()
+            assert "script_suspected" in rev_bot["risk_flags"]
+            assert any("疑似脚本" in b["label"] for b in rev_bot["risk_badges"])
+            assert "+76" in rev_bot["warning_summary"] and "+74" not in rev_bot["warning_summary"]
+
+            # F9-2: 90 秒内从 0 分骤升至 100 分 -> 触发 sudden_jump
+            r_jump = client.post(
+                "/api/questions/submit",
+                headers=sa_h,
+                json={
+                    "question_id": qid,
+                    "code_content": "def count_pass(scores):\n    return sum(1 for x in scores if x >= 60)\n",
+                    "used_ai": False,
+                },
+            )
+            assert r_jump.status_code == 201
+            jump_sub = r_jump.json()
+            rev_jump = client.get(f"/api/questions/reviews/{jump_sub['review_id']}", headers=tch_h).json()
+            assert "sudden_jump" in rev_jump["risk_flags"]
+
+            # F9-3: 48 小时学生异议复议闭环（发布 -> 申诉重回待审标红 -> 防二次申诉409 -> 教师重发解决）
+            r_pub_j = client.post(
+                f"/api/questions/reviews/{jump_sub['review_id']}/publish",
+                headers=tch_h,
+                json={"final_score": 85, "teacher_feedback": "核对通过"},
+            )
+            assert r_pub_j.status_code == 200
+            res_before_app = client.get(f"/api/questions/submissions/{jump_sub['id']}/result", headers=sa_h).json()
+            assert res_before_app["can_appeal"] is True
+
+            r_app = client.post(
+                f"/api/questions/submissions/{jump_sub['id']}/appeal",
+                headers=sa_h,
+                json={"reason": "全部公开与隐藏用例均已通过，申请核对扣分点"},
+            )
+            assert r_app.status_code == 200 and r_app.json()["appeal_status"] == "pending"
+            # 重复申诉拦截
+            r_app_dup = client.post(
+                f"/api/questions/submissions/{jump_sub['id']}/appeal",
+                headers=sa_h,
+                json={"reason": "重复申诉"},
+            )
+            assert r_app_dup.status_code in (400, 409)
+            # 教师待复核队列中应带 student_appeal 标红
+            rev_appealed = client.get(f"/api/questions/reviews/{jump_sub['review_id']}", headers=tch_h).json()
+            assert rev_appealed["status"] == "pending" and "student_appeal" in rev_appealed["risk_flags"]
+            # 教师重新发布后复议状态为 resolved 且不可再申诉
+            r_repub = client.post(
+                f"/api/questions/reviews/{jump_sub['review_id']}/publish",
+                headers=tch_h,
+                json={"final_score": 98, "teacher_feedback": "复议核实通过，调整为 98 分"},
+            )
+            assert r_repub.status_code == 200
+            res_after_app = client.get(f"/api/questions/submissions/{jump_sub['id']}/result", headers=sa_h).json()
+            assert res_after_app["appeal_status"] == "resolved" and res_after_app["can_appeal"] is False and res_after_app["final_score"] == 98.0
+
+            # F9-4: 教师邀请码生成/刷新 + 扫码新学生自助注册入班 + 已有学生加入 + 关闭拦截
+            r_inv = client.post(f"/api/classes/{ca_id}/invite-code", headers=tch_h, json={"refresh": True, "enabled": True})
+            assert r_inv.status_code == 200
+            inv_code = r_inv.json()["invite_code"]
+            assert len(inv_code) >= 6
+            r_inv_pub = client.get(f"/api/classes/invite/{inv_code}")
+            assert r_inv_pub.status_code == 200 and r_inv_pub.json()["class_id"] == ca_id
+
+            # 新学生扫码自助注册入班
+            r_reg_join = client.post(
+                "/api/auth/register-join",
+                json={"username": "qr_stu_new01", "password": "pw123456", "invite_code": inv_code},
+            )
+            assert r_reg_join.status_code == 201, r_reg_join.text
+            new_stu_h = {"Authorization": f"Bearer {r_reg_join.json()['access_token']}"}
+            assert qid in [q["id"] for q in client.get("/api/questions/", headers=new_stu_h).json()["items"]]
+
+            # 已有学生凭邀请码入班（幂等）
+            r_join_old = client.post("/api/classes/join", headers=sb_h, json={"invite_code": inv_code})
+            assert r_join_old.status_code == 200 and r_join_old.json()["joined"] is True
+            r_join_dup = client.post("/api/classes/join", headers=sb_h, json={"invite_code": inv_code})
+            assert r_join_dup.status_code == 200 and r_join_dup.json()["already_member"] is True
+
+            # 关闭邀请码后不可再扫码加入
+            assert client.post(f"/api/classes/{ca_id}/invite-code", headers=tch_h, json={"enabled": False}).status_code == 200
+            assert client.get(f"/api/classes/invite/{inv_code}").status_code == 404
+
+            # F9-5: 管理员模板下载 + Excel (.xlsx) 预览与幂等批量建班建号
+            r_tpl = client.get("/api/admin/roster-template", headers=adm_h)
+            assert r_tpl.status_code == 200 and "班级名称" in r_tpl.content.decode("utf-8-sig")
+
+            import io as _io
+            import openpyxl as _openpyxl
+            wb = _openpyxl.Workbook()
+            ws = wb.active
+            ws.append(["班级名称", "学期", "授课教师账号", "教师初始密码", "学生账号", "学生初始密码"])
+            ws.append(["数据科学2601", "2026秋", "tch_ds_01", "123456", "ds_stu_01", "123456"])
+            ws.append(["数据科学2601", "2026秋", "tch_ds_01", "123456", "ds_stu_02", "123456"])
+            ws.append(["人工智能2602", "2026秋", "tch_ai_01", "123456", "ai_stu_01", "123456"])
+            xlsx_buf = _io.BytesIO()
+            wb.save(xlsx_buf)
+            xlsx_bytes = xlsx_buf.getvalue()
+
+            r_prev = client.post(
+                "/api/admin/roster-import/preview",
+                headers=adm_h,
+                files={"file": ("roster.xlsx", xlsx_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            )
+            assert r_prev.status_code == 200, r_prev.text
+            ps = r_prev.json()["summary"]
+            assert ps["new_teachers"] == 2 and ps["new_classes"] == 2 and ps["new_students"] == 3
+
+            r_comm = client.post(
+                "/api/admin/roster-import/commit",
+                headers=adm_h,
+                files={"file": ("roster.xlsx", xlsx_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            )
+            assert r_comm.status_code == 200, r_comm.text
+            cs = r_comm.json()["summary"]
+            assert cs["created_teachers"] == 2 and cs["created_classes"] == 2 and cs["created_students"] == 3 and cs["added_memberships"] == 3
+
+            # 二次导入完全幂等（不重复新建）
+            r_comm2 = client.post(
+                "/api/admin/roster-import/commit",
+                headers=adm_h,
+                files={"file": ("roster.xlsx", xlsx_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+            )
+            assert r_comm2.status_code == 200
+            cs2 = r_comm2.json()["summary"]
+            assert cs2["created_teachers"] == 0 and cs2["created_classes"] == 0 and cs2["created_students"] == 0 and cs2["added_memberships"] == 0
+            print("[PASS F9] 脚本精简徽章 + 异常跳变 + 逐行白话建议 + 48h学生复议 + 邀请码扫码注册入班 + Excel批量建班建号全部通过")
+
     print("\nALL_ACCEPTANCE_FIX_CHECKS_PASSED")
 
 

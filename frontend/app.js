@@ -161,6 +161,8 @@ let workspaceReadyForSubmit = false;
 let submissionPending = false;
 let pendingSubmitIdem = null;
 const aiChatHtmlByTask = new Map();
+const aiTurnsByTask = new Map();
+const lastPreviewRunByTask = new Map();
 const TAB_SWITCH_THRESHOLD = 2;
 const usedAiByTask = new Map();
 const tabSwitchCountByTask = new Map();
@@ -293,6 +295,8 @@ function hasEffectiveAiHelp(taskId) {
 function startNewAttemptRound(taskId) {
   const fresh = createFreshAttemptState();
   saveAttemptState(taskId, fresh);
+  aiTurnsByTask.delete(String(taskId));
+  lastPreviewRunByTask.delete(String(taskId));
   pendingSubmitIdem = null;
   return fresh;
 }
@@ -422,8 +426,8 @@ function clearSensitiveDOM() {
     $('#codeInput').readOnly = true;
   }
   if ($('#aiInput')) $('#aiInput').value = '';
-  if ($('#aiIncludeCode')) $('#aiIncludeCode').checked = false;
-  if ($('#aiPrivacyNote')) $('#aiPrivacyNote').hidden = true;
+  if ($('#aiIncludeCode')) $('#aiIncludeCode').checked = true;
+  if ($('#aiPrivacyNote')) $('#aiPrivacyNote').hidden = false;
 }
 
 function resetAppData() {
@@ -457,6 +461,8 @@ function resetAppData() {
   state.batchPublishErrors = [];
   pendingSubmitIdem = null;
   aiChatHtmlByTask.clear();
+  aiTurnsByTask.clear();
+  lastPreviewRunByTask.clear();
   usedAiByTask.clear();
   tabSwitchCountByTask.clear();
   attemptTokenByTask.clear();
@@ -1042,8 +1048,8 @@ function renderChallengeWatermark(task) {
     wsEl.prepend(layer);
   }
   const label = `${state.user?.username || 'student'} · #${task.id} · 挑战题禁止截图传播`;
-  const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='320' height='180'>
-    <text x='18' y='96' transform='rotate(-22 160 90)' fill='rgba(185,28,28,0.11)' font-family='sans-serif' font-size='13' font-weight='600'>${label.replace(/[<>&'"]/g, '')}</text>
+  const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='300' height='160'>
+    <text x='14' y='88' transform='rotate(-22 150 80)' fill='rgba(220,38,38,0.22)' font-family='sans-serif' font-size='13.5' font-weight='700'>${label.replace(/[<>&'"]/g, '')}</text>
   </svg>`;
   const bgUrl = `url("data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}")`;
   layer.style.backgroundImage = bgUrl;
@@ -1062,16 +1068,39 @@ function renderChallengeWatermark(task) {
   watermarkObserver.observe(wsEl, { childList: true, subtree: true, attributes: true, attributeFilter: ['style', 'class', 'hidden'] });
 }
 
-function setChallengePrivacyCurtain(show) {
+let privacyCurtainTimer = null;
+
+function setChallengePrivacyCurtain(show, { holdMs = 0, reason = '' } = {}) {
   const curtain = $('#wsPrivacyCurtain');
+  const wsEl = $('#ws');
   if (!curtain) return;
+  if (privacyCurtainTimer) {
+    clearTimeout(privacyCurtainTimer);
+    privacyCurtainTimer = null;
+  }
   const isChallengeActive = Boolean(
     show &&
     state.user?.role === 'student' &&
     $('.view.active')?.dataset.view === 's-workspace' &&
     displayedWorkspaceTask?.taskLevel === 'challenge'
   );
+  if (isChallengeActive && reason) {
+    const subEl = curtain.querySelector('.curtain-box span');
+    if (subEl) subEl.textContent = reason;
+  } else if (!isChallengeActive) {
+    const subEl = curtain.querySelector('.curtain-box span');
+    if (subEl) subEl.textContent = '检测到切屏、失焦或截屏尝试，题面与代码已自动遮蔽；返回当前答题区后恢复显示。';
+  }
   curtain.hidden = !isChallengeActive;
+  wsEl?.classList.toggle('privacy-shield', isChallengeActive);
+  if (isChallengeActive && holdMs > 0) {
+    privacyCurtainTimer = setTimeout(() => {
+      privacyCurtainTimer = null;
+      if (document.hasFocus() && !document.hidden) {
+        setChallengePrivacyCurtain(false);
+      }
+    }, holdMs);
+  }
 }
 
 async function ensureAttemptToken(task, { force = false } = {}) {
@@ -1120,7 +1149,7 @@ function renderChallengeGuardBanner(task) {
     <div class="challenge-rule-main">🔒 挑战任务：请脱机独立完成，禁止使用 AI 辅助</div>
     <div class="challenge-rule-sub">站内 AI 学伴已关闭；交卷与回传方式请按任课教师课堂要求执行。</div>
     <div class="challenge-guard-meta">
-      <span class="challenge-guard-pill">窗口离开记录 ${count} 次（仅过程记录，不会清空草稿）</span>
+      <span class="challenge-guard-pill">窗口离开记录 ${count} 次</span>
       <span>本机草稿自动保存，断网可恢复</span>
     </div>`;
 }
@@ -1627,7 +1656,49 @@ async function openWorkspace(taskId) {
   $('#edSaved').textContent = workspaceReadyForSubmit ? '本机草稿自动保存' : '当前任务已关闭，仅可只读查看';
 }
 
-async function renderStudentFeedback(submissionId) {
+function renderStudentFeedback(submissionId) {
+  return _renderStudentFeedbackImpl(submissionId);
+}
+
+function buildLineAnnotatedCodeHtml(codeText, suggestions) {
+  const lines = String(codeText || '# 服务端未返回源码内容').replace(/\r\n/g, '\n').split('\n');
+  const byLine = new Map();
+  for (const item of (Array.isArray(suggestions) ? suggestions : [])) {
+    const ln = Math.max(1, Math.min(lines.length, Number(item?.line || 1)));
+    if (!byLine.has(ln)) byLine.set(ln, []);
+    byLine.get(ln).push(item);
+  }
+  const sevLabel = { error: '❌ 必须修改', warn: '⚠ 边界/优化提醒', tip: '💡 写得不错 / 小提示' };
+  const sevRank = { error: 3, warn: 2, tip: 1 };
+
+  return `<div class="fb-annot-code">${lines.map((src, idx) => {
+    const ln = idx + 1;
+    const notes = byLine.get(ln) || [];
+    let topSev = '';
+    for (const n of notes) {
+      const s = n.severity || 'tip';
+      if (!topSev || (sevRank[s] || 0) > (sevRank[topSev] || 0)) topSev = s;
+    }
+    const rowCls = topSev ? ` has-${topSev}` : '';
+    const notesHtml = notes.map(n => {
+      const s = ['error', 'warn', 'tip'].includes(n.severity) ? n.severity : 'tip';
+      return `
+        <div class="fb-line-note sev-${s}">
+          <div class="fb-line-note-head">${sevLabel[s]} · 第 ${ln} 行</div>
+          ${n.issue ? `<div>${renderMdInline(n.issue)}</div>` : ''}
+          ${n.suggestion ? `<div class="fb-line-note-fix">👉 <b>怎么改：</b>${renderMdInline(n.suggestion)}</div>` : ''}
+          ${n.example ? `<pre class="fb-line-note-ex">${esc(n.example)}</pre>` : ''}
+        </div>`;
+    }).join('');
+    return `
+      <div class="fb-code-line-row${rowCls}" data-fb-code-line="${ln}">
+        <span class="fb-line-no">${ln}</span>
+        <span class="fb-line-src">${esc(src || ' ')}</span>
+      </div>${notesHtml}`;
+  }).join('')}</div>`;
+}
+
+async function _renderStudentFeedbackImpl(submissionId) {
   if (submissionId !== undefined && submissionId !== null) state.currentSubmissionId = submissionId;
   const epoch = sessionEpoch;
   const uid = state.user?.id;
@@ -1646,7 +1717,7 @@ async function renderStudentFeedback(submissionId) {
       <div class="page-head">
         <span class="eyebrow">评价与最终成绩</span>
         <h1>暂无提交记录</h1>
-        <p>完成一道题目并提交代码后，可在此刷新查看教师复核发布的最终成绩与评语。</p>
+        <p>完成一道题目并提交代码后，可在此刷新查看教师复核发布的最终成绩与逐行改进建议。</p>
       </div>
       <a class="btn btn-dark" href="#/s-tasks">前往课程任务 ${ICON('i-arrow', 'ic sm')}</a>`;
     return;
@@ -1660,6 +1731,10 @@ async function renderStudentFeedback(submissionId) {
     finalScore: sub.finalScore,
     teacherFeedback: sub.teacherFeedback,
     testLog: sub.testLog || '',
+    aiLineSuggestions: sub.aiLineSuggestions || [],
+    appealStatus: sub.appealStatus || '',
+    appealReason: sub.appealReason || '',
+    canAppeal: Boolean(sub.canAppeal),
     pendingMessage: '教师正在复核中，请稍后刷新查看最终成绩',
     queryError: '',
   };
@@ -1672,7 +1747,11 @@ async function renderStudentFeedback(submissionId) {
     sub.published = apiRes.published;
     sub.finalScore = apiRes.finalScore;
     sub.teacherFeedback = apiRes.teacherFeedback;
+    sub.appealStatus = apiRes.appealStatus || sub.appealStatus || '';
+    sub.appealReason = apiRes.appealReason || sub.appealReason || '';
+    sub.canAppeal = Boolean(apiRes.canAppeal);
     if (apiRes.testLog) sub.testLog = apiRes.testLog;
+    if (apiRes.aiLineSuggestions?.length) sub.aiLineSuggestions = apiRes.aiLineSuggestions;
     mergeStudentSubmissionsIntoQuestions();
     renderStudentHome();
     renderStudentTasks();
@@ -1682,17 +1761,36 @@ async function renderStudentFeedback(submissionId) {
     result.queryError = e.message;
   }
 
+  const lineSuggestions = (result.aiLineSuggestions?.length ? result.aiLineSuggestions : (sub.aiLineSuggestions || []));
   const criteriaHtml = sub.criterionScores?.length
-    ? `<ul class="bullets" style="margin-top:12px">${sub.criterionScores.map(c =>
-        `<li><b>${esc(c.criterion)}</b>（${esc(c.score)} / ${esc(c.max_score)} 分）：${esc(c.reason)}</li>`
-      ).join('')}</ul>`
+    ? `<details style="margin-top:8px"><summary style="cursor:pointer;font-size:12.5px;color:var(--brand);font-weight:500">查看分项得分与逻辑细则 (${sub.criterionScores.length} 项)</summary><ul class="bullets" style="margin-top:8px">${sub.criterionScores.map(c =>
+        `<li><b>${esc(c.criterion)}</b>（${esc(c.score)} / ${esc(c.max_score)} 分）：${esc(c.reason || c.comment || '')}</li>`
+      ).join('')}</ul>${sub.aiLogicAnalysis ? `<p style="margin-top:6px;font-size:12.5px;color:var(--text-2)">${esc(sub.aiLogicAnalysis)}</p>` : ''}</details>`
     : '';
+
+  const jumpChipsHtml = lineSuggestions.length
+    ? `<div class="fb-jump-chips">${lineSuggestions.map(item => {
+        const s = ['error', 'warn', 'tip'].includes(item.severity) ? item.severity : 'tip';
+        const icon = s === 'error' ? '❌' : (s === 'warn' ? '⚠' : '💡');
+        const shortText = String(item.issue || item.suggestion || '').slice(0, 26);
+        return `<button type="button" class="fb-jump-chip sev-${s}" data-jump-code-line="${esc(item.line)}">${icon} 第 ${esc(item.line)} 行 · ${esc(shortText)}${shortText.length >= 26 ? '…' : ''}</button>`;
+      }).join('')}</div>`
+    : '';
+
+  let appealBarHtml = '';
+  if (result.appealStatus === 'pending') {
+    appealBarHtml = `<div class="fb-appeal-bar"><span>📣 <b>已提交成绩复议</b>（理由：${esc(result.appealReason || '申请人工复核')}），教师端已置顶标红，请等待重新复核。</span></div>`;
+  } else if (result.appealStatus === 'resolved') {
+    appealBarHtml = `<div class="fb-appeal-bar"><span>✅ 本次提交的成绩复议已由教师复核完成并更新。</span></div>`;
+  } else if (result.canAppeal) {
+    appealBarHtml = `<div class="fb-appeal-bar"><span>对本次批改成绩有疑问？成绩发布 48 小时内可发起一次复议申请。</span><button class="btn btn-ghost btn-sm" type="button" data-open-appeal="${esc(sub.id)}">申请成绩复议</button></div>`;
+  }
 
   const timelineHtml = state.submissions.map(item => `
     <li class="${String(item.id) === String(sub.id) ? 'cur' : ''}" data-student-sub-id="${esc(item.id)}" style="cursor:pointer">
       <div class="t1">
         <span>#${esc(item.id)} · ${esc(item.questionTitle)}</span>
-        ${item.published && item.finalScore !== null ? `<span class="src src-teacher">${esc(item.finalScore)} 分</span>` : '<span class="src src-ai">待复核</span>'}
+        ${item.published && item.finalScore !== null ? `<span class="src src-teacher">${esc(item.finalScore)} 分</span>` : `<span class="src src-ai">${item.appealStatus === 'pending' ? '复议中' : '待复核'}</span>`}
       </div>
       <div class="t2">${esc(formatTime(item.createdAt))}${item.isLocalCache ? ' · 本机缓存' : ''}</div>
     </li>`).join('');
@@ -1703,22 +1801,25 @@ async function renderStudentFeedback(submissionId) {
       <div style="min-width:0;flex:1">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px">
           <span class="pill p-open">提交 #${esc(sub.id)}${sub.questionId ? ` · 题目 #${esc(sub.questionId)}` : ''}</span>
-          <span class="status ${result.published ? 's-passed' : 's-review'}">${result.published ? '教师已发布最终成绩' : '等待教师复核'}</span>
+          <span class="status ${result.published ? 's-passed' : 's-review'}">${result.published ? '教师已发布最终成绩' : (result.appealStatus === 'pending' ? '复议复核中' : '等待教师复核')}</span>
           ${usedAiBadge(sub.usedAi)}
         </div>
         <h1 style="margin:0;font-size:24px;letter-spacing:-0.02em">${esc(sub.questionTitle)}</h1>
         <div class="meta" style="margin-top:6px">
           <span>${ICON('i-clock', 'ic sm')}${esc(formatTime(sub.createdAt))} 提交</span>
+          ${sub.testScore !== null ? `<span>沙箱机测：${esc(sub.testScore)} 分</span>` : ''}
+          ${sub.aiTotalScore !== null ? `<span>AI 建议：${esc(sub.aiTotalScore)} 分</span>` : ''}
         </div>
         ${result.queryError ? `<div class="state-banner err" style="margin-top:10px"><span>查询复核结果失败：${esc(result.queryError)}</span></div>` : ''}
         <div class="fb-summary-teacher"><b>教师复核评语：</b>${esc(result.published ? (result.teacherFeedback || '教师已发布最终成绩，未填写额外文字评语。') : result.pendingMessage)}</div>
+        ${appealBarHtml}
         <div class="fb-actions" style="margin-top:14px">
           ${sub.questionId ? `<a class="btn btn-primary btn-sm" href="#/s-workspace?qid=${encodeURIComponent(sub.questionId)}">回到答题页修改 ${ICON('i-arrow', 'ic sm')}</a>` : ''}
           <button class="btn btn-ghost btn-sm" type="button" id="refreshResultBtn">刷新复核状态</button>
         </div>
       </div>
       <div class="fb-score${result.published ? '' : ' pending'}" style="flex-shrink:0">
-        <b>${result.published && result.finalScore !== null ? esc(result.finalScore) : '待复核'}</b>
+        <b>${result.published && result.finalScore !== null ? esc(result.finalScore) : (result.appealStatus === 'pending' ? '复议中' : '待复核')}</b>
         <div>${result.published ? '教师最终成绩' : '等待教师发布'}</div>
       </div>
     </div>
@@ -1727,29 +1828,25 @@ async function renderStudentFeedback(submissionId) {
       <div>
         <div class="card diag">
           <div class="fb-tabs-bar" role="tablist" aria-label="反馈详情分类">
-            <button type="button" class="fb-tab-btn on" role="tab" aria-selected="true" data-fb-tab="tests">测试样例详情</button>
-            <button type="button" class="fb-tab-btn" role="tab" aria-selected="false" data-fb-tab="ai">AI 改进建议</button>
-            <button type="button" class="fb-tab-btn" role="tab" aria-selected="false" data-fb-tab="code">本次提交代码</button>
+            <button type="button" class="fb-tab-btn on" role="tab" aria-selected="true" data-fb-tab="diag">代码逐行诊断与改进建议</button>
+            <button type="button" class="fb-tab-btn" role="tab" aria-selected="false" data-fb-tab="tests">测试样例详情</button>
           </div>
 
-          <div class="fb-tab-panel on" data-fb-panel="tests">
+          <div class="fb-tab-panel on" data-fb-panel="diag">
+            <div class="fb-plain-summary">
+              <div class="ai-flag"><span class="src src-ai">AI 逐行白话诊断</span>已把改进建议直接挂到你的对应代码行下方</div>
+              ${sub.aiFeedback ? `<p>${renderMdInline(sub.aiFeedback)}</p>` : '<p>已展示你本次提交的带行号源码；如有报错或扣分点，下方代码行将直接标注修改建议。</p>'}
+              ${sub.aiIssues && sub.aiIssues !== '无' ? `<p style="color:var(--err);font-size:13px"><b>重点排查：</b>${renderMdInline(sub.aiIssues)}</p>` : ''}
+              ${jumpChipsHtml}
+              ${criteriaHtml}
+            </div>
+            ${buildLineAnnotatedCodeHtml(sub.code, lineSuggestions)}
+          </div>
+
+          <div class="fb-tab-panel" data-fb-panel="tests">
             ${result.testLog
               ? `<pre class="fb-code-pre" style="margin:0;white-space:pre-wrap">${esc(result.testLog)}</pre>`
               : '<div class="empty" style="padding:28px 0">暂无沙箱测试日志</div>'}
-          </div>
-
-          <div class="fb-tab-panel" data-fb-panel="ai">
-            ${(sub.aiFeedback || sub.aiLogicAnalysis || criteriaHtml) ? `
-              <div class="ai-flag" style="margin-bottom:10px"><span class="src src-ai">AI 初评参考</span>${sub.aiTotalScore !== null ? `AI 建议分：${esc(sub.aiTotalScore)} 分 · 仅供参考` : '仅供参考，以教师复核为准'}</div>
-              ${sub.aiFeedback ? `<p>${esc(sub.aiFeedback)}</p>` : ''}
-              ${sub.aiLogicAnalysis ? `<p style="margin-top:8px"><b style="color:var(--text)">逻辑分析：</b>${esc(sub.aiLogicAnalysis)}</p>` : ''}
-              ${sub.aiIssues && sub.aiIssues !== '无' ? `<p style="margin-top:8px;color:var(--err)"><b>发现问题：</b>${esc(sub.aiIssues)}</p>` : ''}
-              ${criteriaHtml}
-            ` : '<div class="empty" style="padding:28px 0">暂无 AI 初评参考信息</div>'}
-          </div>
-
-          <div class="fb-tab-panel" data-fb-panel="code">
-            <pre class="fb-code-pre" style="margin:0">${esc(sub.code || '# 服务端未返回源码内容')}</pre>
           </div>
         </div>
       </div>
@@ -1773,6 +1870,15 @@ async function renderStudentFeedback(submissionId) {
       $$('[data-fb-panel]', $('#sFbContent')).forEach(p => {
         p.classList.toggle('on', p.dataset.fbPanel === key);
       });
+    });
+  });
+  $$('[data-jump-code-line]', $('#sFbContent')).forEach(btn => {
+    btn.addEventListener('click', () => {
+      const target = $(`[data-fb-code-line="${btn.dataset.jumpCodeLine}"]`, $('#sFbContent'));
+      if (!target) return;
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      target.classList.add('flash-hit');
+      setTimeout(() => target.classList.remove('flash-hit'), 1200);
     });
   });
 }
@@ -1948,26 +2054,159 @@ function renderStudentKbSelect() {
   ).join('');
 }
 
+function renderMdInline(raw) {
+  const inlineCodes = [];
+  const withPlaceholders = String(raw || '').replace(/`([^`\n]+)`/g, (_, code) => {
+    const idx = inlineCodes.push(code) - 1;
+    return `\u0000IC${idx}\u0000`;
+  });
+  let html = esc(withPlaceholders);
+  html = html.replace(/\*\*((?:[^*\n]|\*(?!\*))+?)\*\*/g, '<strong>$1</strong>');
+  html = html.replace(/(^|[^\w*])\*([^\s*](?:[^*\n]*?[^\s*])?)\*(?!\w)/g, '$1<em>$2</em>');
+  html = html.replace(/\u0000IC(\d+)\u0000/g, (_, i) => `<code class="md-inline-code">${esc(inlineCodes[Number(i)] || '')}</code>`);
+  return html;
+}
+
+function renderMdBlocks(chunk) {
+  const lines = String(chunk || '').replace(/\r\n/g, '\n').split('\n');
+  const out = [];
+  let para = [];
+  let listType = null;
+  let listItems = [];
+  let quoteLines = [];
+
+  const flushPara = () => {
+    if (!para.length) return;
+    out.push(`<p class="md-p">${para.map(renderMdInline).join('<br>')}</p>`);
+    para = [];
+  };
+  const flushList = () => {
+    if (!listType || !listItems.length) return;
+    out.push(`<${listType} class="md-list">${listItems.map(item => `<li>${renderMdInline(item)}</li>`).join('')}</${listType}>`);
+    listType = null;
+    listItems = [];
+  };
+  const flushQuote = () => {
+    if (!quoteLines.length) return;
+    out.push(`<blockquote class="md-quote">${quoteLines.map(renderMdInline).join('<br>')}</blockquote>`);
+    quoteLines = [];
+  };
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      flushPara();
+      flushList();
+      flushQuote();
+      continue;
+    }
+    const hMatch = trimmed.match(/^(#{1,4})\s+(.+)$/);
+    if (hMatch) {
+      flushPara();
+      flushList();
+      flushQuote();
+      const cls = hMatch[1].length <= 2 ? 'md-h md-h2' : 'md-h md-h3';
+      const tag = hMatch[1].length <= 2 ? 'h4' : 'h5';
+      out.push(`<${tag} class="${cls}">${renderMdInline(hMatch[2].trim())}</${tag}>`);
+      continue;
+    }
+    if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      flushPara();
+      flushList();
+      flushQuote();
+      out.push('<hr class="md-hr">');
+      continue;
+    }
+    const qMatch = line.match(/^\s*>\s?(.*)$/);
+    if (qMatch) {
+      flushPara();
+      flushList();
+      quoteLines.push(qMatch[1]);
+      continue;
+    }
+    const ulMatch = line.match(/^\s*[-*•]\s+(.+)$/);
+    if (ulMatch) {
+      flushPara();
+      flushQuote();
+      if (listType && listType !== 'ul') flushList();
+      listType = 'ul';
+      listItems.push(ulMatch[1]);
+      continue;
+    }
+    const olMatch = line.match(/^\s*\d+[.)、]\s+(.+)$/);
+    if (olMatch) {
+      flushPara();
+      flushQuote();
+      if (listType && listType !== 'ol') flushList();
+      listType = 'ol';
+      listItems.push(olMatch[1]);
+      continue;
+    }
+    flushList();
+    flushQuote();
+    para.push(trimmed);
+  }
+  flushPara();
+  flushList();
+  flushQuote();
+  return out.join('');
+}
+
 function renderAiAnswer(answer) {
-  return String(answer).split(/(```[\w+-]*[^\S\n]*\n[\s\S]*?\n?\x60``)/g).map((part, index) => {
-    if (index % 2 === 0) return esc(part).replace(/\n/g, '<br>');
-    const code = part.slice(part.indexOf('\n') + 1, -3).trimEnd();
-    return '<pre tabindex="0"><code>' + esc(code) + '</code></pre>';
-  }).join('');
+  const src = String(answer || '').replace(/\r\n/g, '\n');
+  const fenceRe = /```([a-zA-Z0-9_+-]*)[ \t]*\n([\s\S]*?)```/g;
+  let lastIndex = 0;
+  let match;
+  const parts = [];
+  while ((match = fenceRe.exec(src)) !== null) {
+    if (match.index > lastIndex) {
+      parts.push(renderMdBlocks(src.slice(lastIndex, match.index)));
+    }
+    const lang = (match[1] || 'python').trim();
+    const code = match[2].replace(/\n+$/, '');
+    parts.push(
+      `<div class="ai-code-block"><div class="ai-code-head"><span>${esc(lang)}</span><button type="button" class="ai-copy-code">复制</button></div><pre tabindex="0"><code>${esc(code)}</code></pre></div>`
+    );
+    lastIndex = fenceRe.lastIndex;
+  }
+  if (lastIndex < src.length) {
+    parts.push(renderMdBlocks(src.slice(lastIndex)));
+  }
+  return `<div class="ai-md">${parts.join('')}</div>`;
 }
 
 function initAiWelcome() {
   if (!$('#aiBody')) return;
   $('#aiBody').innerHTML = `
     <div class="msg ai">
-      <div class="bubble">${state.knowledgeBases.length ? '你好！做题卡住时可以在这里提问。默认仅发送你的问题文本；如需附带当前代码，请手动勾选下方「附带代码」。' : '当前后端尚未创建课程知识库，待教师或管理员创建并上传资料后可使用 AI 辅导。'}</div>
-      <div class="ai-meta">知识库问答</div>
+      <div class="bubble">${state.knowledgeBases.length ? '你好！我已连通当前题目要求、你的代码与公开样例测试结果。直接点击下方快捷问题或简单提问即可，未运行样例时我会自动帮你试跑公开样例。' : '当前后端尚未创建课程知识库，待教师或管理员创建并上传资料后可使用 AI 辅导。'}</div>
+      <div class="ai-meta">课程智能辅导</div>
     </div>`;
 }
 
 function setAiChatPending(pending) {
   aiChatPending = pending;
   $$('#aiSend, #workspaceAi .chips button').forEach(button => { button.disabled = pending; });
+}
+
+function buildAiRunBadgeHtml(runSummary) {
+  if (!runSummary || typeof runSummary !== 'object') return '';
+  const execBy = runSummary.executed_by;
+  const passed = Number(runSummary.passed_count || 0);
+  const total = Number(runSummary.total_count || 0);
+  const allOk = total > 0 && passed === total && !runSummary.return_none_with_print && runSummary.status !== 'runtime_error';
+  if (execBy === 'server_auto') {
+    const cls = allOk ? 'ai-run-badge ok' : 'ai-run-badge';
+    return `<div class="${cls}">⚡ AI 已自动试跑公开样例：${passed} / ${total} 通过（已同步至试运行预览）</div>`;
+  }
+  if (execBy === 'client_cache') {
+    const cls = allOk ? 'ai-run-badge ok' : 'ai-run-badge';
+    return `<div class="${cls}">👁 已结合最新公开样例结果：${passed} / ${total} 通过</div>`;
+  }
+  if (execBy === 'skipped' && runSummary.reason === 'starter_or_empty') {
+    return `<div class="ai-run-badge info">👁 已读取本题描述与要求（尚未编写核心代码）</div>`;
+  }
+  return '';
 }
 
 async function askAi(text) {
@@ -2008,19 +2247,29 @@ async function askAi(text) {
   body.appendChild(aiEl);
   body.scrollTop = body.scrollHeight;
 
-  let query = q;
-  // M06：仅在学生主动勾选时附带代码
-  if ($('#aiIncludeCode')?.checked) {
-    const code = $('#codeInput').value;
-    const task = getCurrentTask();
-    if (code.trim()) {
-      query = `题目：${task?.title || ''}\n问题：${q}\n我的当前代码：\n\`\`\`python\n${code}\n\`\`\``;
+  const includeContext = Boolean($('#aiIncludeCode')?.checked);
+  const codeSnapshot = includeContext ? ($('#codeInput')?.value ?? '') : null;
+  const chatOpts = { signal: newScopedSignal('aiChat') };
+  if (includeContext && curTask) {
+    chatOpts.questionId = curTask.id;
+    chatOpts.codeContent = codeSnapshot;
+    chatOpts.autoRun = true;
+    const cachedRun = lastPreviewRunByTask.get(reqTaskId);
+    if (cachedRun && cachedRun.code === codeSnapshot && Array.isArray(cachedRun.results) && cachedRun.results.length) {
+      chatOpts.clientRun = {
+        mode: cachedRun.mode || 'pyodide',
+        code_matched: true,
+        results: cachedRun.results,
+      };
+    }
+    const turns = aiTurnsByTask.get(reqTaskId);
+    if (Array.isArray(turns) && turns.length) {
+      chatOpts.history = turns.slice(-6);
     }
   }
 
-  const signal = newScopedSignal('aiChat');
   try {
-    const res = await PlatformApi.knowledgeChat(reqKbId, query, { signal });
+    const res = await PlatformApi.knowledgeChat(reqKbId, q, chatOpts);
     if (!isSessionAlive(epoch, uid)) return false;
     const answerText = String(res?.answer || '').trim();
     if (!answerText) {
@@ -2043,12 +2292,43 @@ async function askAi(text) {
         saveAttemptState(reqTaskId, { ...curAtt, aiRequested: true, aiHelped: true }, reqOrigin, uid);
       }
     }
+    if (reqTaskId) {
+      const prevTurns = aiTurnsByTask.get(reqTaskId) || [];
+      aiTurnsByTask.set(reqTaskId, [
+        ...prevTurns,
+        { role: 'user', content: q.slice(0, 1200) },
+        { role: 'assistant', content: answerText.slice(0, 1200) },
+      ].slice(-6));
+    }
+    // 若后端自动试跑了公开样例，同步缓存并刷新下方「试运行预览」面板
+    const runSummary = res.runSummary;
+    if (
+      reqTaskId &&
+      includeContext &&
+      runSummary &&
+      runSummary.executed_by === 'server_auto' &&
+      Array.isArray(runSummary.results) &&
+      runSummary.results.length
+    ) {
+      const autoModeLabel = 'AI 辅导自动试跑公开样例 · 不计入正式提交 · 不含隐藏用例';
+      lastPreviewRunByTask.set(reqTaskId, {
+        code: codeSnapshot,
+        mode: 'server_auto',
+        modeLabel: autoModeLabel,
+        results: runSummary.results,
+        ranAt: Date.now(),
+      });
+      if (displayedWorkspaceTask && String(displayedWorkspaceTask.id) === reqTaskId) {
+        renderPreviewRunResults(displayedWorkspaceTask, runSummary.results, autoModeLabel);
+      }
+    }
     if (String(state.currentTaskId ?? '') !== reqTaskId) return false;
+    const runBadge = buildAiRunBadgeHtml(runSummary);
     const cites = res.sources.length
       ? `<div class="cite">${res.sources.map(s => `<a href="javascript:void(0)">${ICON('i-quote', 'ic sm')}<span><b>${esc(s.title || s.name || '课程资料')}</b>${esc(s.excerpt || s.content || '')}</span></a>`).join('')}</div>`
       : '';
     aiEl.innerHTML = `
-      <div class="bubble">${renderAiAnswer(answerText)}</div>
+      <div class="bubble">${runBadge}${renderAiAnswer(answerText)}</div>
       ${cites}
       <div class="ai-meta">知识库 #${esc(reqKbId)} · ${formatClock()}</div>`;
     if (reqTaskId) aiChatHtmlByTask.set(reqTaskId, body.innerHTML);
@@ -2286,7 +2566,7 @@ function renderClassesView(containerSel, summarySel, isAdmin) {
       <div class="class-card-head">
         <div>
           <h3>${esc(c.name)}</h3>
-          <span>${esc(c.term || '当前学期')} · 授课教师：${esc(teacherDisplay)}</span>
+          <span>${esc(c.term || '当前学期')} · 授课教师：${esc(teacherDisplay)}${c.inviteCode ? ` · 邀请码 <b style="font-family:var(--mono);color:var(--brand)">${esc(c.inviteCode)}</b>` : ''}</span>
         </div>
         <span class="tag">${memberIds.length} 人</span>
       </div>
@@ -2305,7 +2585,8 @@ function renderClassesView(containerSel, summarySel, isAdmin) {
           <button class="link" type="button" data-open-class-portrait="${esc(c.id)}">${ICON('i-spark', 'ic sm')}AI 学情画像</button>
           <button class="link" type="button" data-filter-class-reviews="${esc(c.id)}">待复核队列 ${ICON('i-arrow', 'ic sm')}</button>
         </div>
-        <div style="display:flex;gap:6px">
+        <div style="display:flex;gap:6px;flex-wrap:wrap">
+          <button class="btn btn-primary btn-sm" type="button" data-invite-class="${esc(c.id)}">邀请学生(二维码)</button>
           <button class="btn btn-ghost btn-sm" type="button" data-edit-class="${esc(c.id)}">管理成员</button>
           <button class="btn btn-danger btn-sm" type="button" data-del-class="${esc(c.id)}">删除</button>
         </div>
@@ -2353,11 +2634,45 @@ function openClassModal(editClassId = null) {
 }
 
 function getEnrichedPendingReviews() {
-  return state.pendingReviews.map(r => {
-    const maxScore = resolveReviewMaxScore(r);
-    const tierInfo = PlatformApi.classifyReviewTier(r, maxScore);
-    return { ...r, maxScore, tierInfo };
-  });
+  const tierOrder = { red: 0, yellow: 1, green: 2 };
+  const flagPriority = ['script_suspected', 'security_or_injection', 'student_appeal', 'score_gap', 'sudden_jump', 'zero_with_code', 'random_audit'];
+  return state.pendingReviews
+    .map(r => {
+      const maxScore = resolveReviewMaxScore(r);
+      const tierInfo = PlatformApi.classifyReviewTier(r, maxScore);
+      const flags = Array.isArray(r.riskFlags) ? r.riskFlags : [];
+      const topFlagIdx = flags.length ? Math.min(...flags.map(f => { const i = flagPriority.indexOf(f); return i >= 0 ? i : 99; })) : 99;
+      return { ...r, maxScore, tierInfo, _sortTier: tierOrder[tierInfo.tier] ?? 2, _sortFlag: topFlagIdx };
+    })
+    .sort((a, b) => (a._sortTier - b._sortTier) || (a._sortFlag - b._sortFlag) || (Number(b.reviewId) - Number(a.reviewId)));
+}
+
+function renderReviewRiskBadges(r) {
+  const badges = Array.isArray(r.riskBadges) && r.riskBadges.length
+    ? r.riskBadges
+    : (r.tierInfo?.tier === 'red' ? [{ code: 'warn', label: r.tierInfo.label, severity: 'red' }] : []);
+  if (!badges.length) return '';
+  return badges.map(b => `<span class="risk-badge risk-${b.severity === 'yellow' ? 'yellow' : 'red'}">${esc(b.label)}</span>`).join('');
+}
+
+function renderReviewRowHtml(r, selectedId) {
+  const flags = Array.isArray(r.riskFlags) ? r.riskFlags : [];
+  const isScript = flags.includes('script_suspected') || /疑似脚本/.test(r.tierInfo?.label || '');
+  const riskHtml = renderReviewRiskBadges(r);
+  return `
+    <div class="t-sub-wrap">
+      <input type="checkbox" class="t-sub-check" data-batch-check="${esc(r.reviewId)}" ${state.selectedBatchReviews.has(String(r.reviewId)) ? 'checked' : ''} aria-label="勾选复核 #${esc(r.reviewId)}">
+      <button class="t-submission-row${String(r.reviewId) === String(selectedId) ? ' selected' : ''}" type="button" data-select-review="${esc(r.reviewId)}">
+        <span class="t-student-avatar blue">${esc((r.studentName || 'S').slice(0, 1).toUpperCase())}</span>
+        <span class="t-submission-main">
+          <b>${esc(r.studentName)} · ${esc(r.questionTitle)}</b>
+          <span>#${esc(r.reviewId)} · 沙箱 ${r.testScore !== null ? esc(r.testScore) : '—'} · AI ${r.aiTotalScore !== null ? esc(r.aiTotalScore) : '—'}${isScript ? '' : ` · ${r.usedAi ? '用过AI辅导' : '独立作答'}`}</span>
+          ${riskHtml ? `<div class="review-row-badges">${riskHtml}</div>` : ''}
+        </span>
+        <span class="tier-badge tier-${esc(r.tierInfo.tier)}" title="${esc(r.tierInfo.reason)}">${esc(r.tierInfo.tier === 'green' ? '免审绿灯' : (r.tierInfo.tier === 'red' ? '必复核' : '抽检/核对'))}</span>
+        ${ICON('i-chev', 'ic sm t-row-chevron')}
+      </button>
+    </div>`;
 }
 
 function getVisiblePendingReviews(enriched = getEnrichedPendingReviews()) {
@@ -2419,16 +2734,16 @@ function renderReviewBoard(containerSel) {
       <div class="t-review-tools" style="flex-wrap:wrap;margin-bottom:10px">
         <div class="t-filter-row" role="group" aria-label="按置信度分级筛选">
           <button class="t-filter-btn ${state.reviewTierFilter === 'all' ? 'active' : ''}" type="button" data-tier-filter="all">全部 (${counts.all})</button>
-          <button class="t-filter-btn ${state.reviewTierFilter === 'green' ? 'active' : ''}" type="button" data-tier-filter="green">高置信绿灯 (${counts.green})</button>
-          <button class="t-filter-btn ${state.reviewTierFilter === 'yellow' ? 'active' : ''}" type="button" data-tier-filter="yellow">常规核对 (${counts.yellow})</button>
-          <button class="t-filter-btn ${state.reviewTierFilter === 'red' ? 'active' : ''}" type="button" data-tier-filter="red">高风险红灯 (${counts.red})</button>
+          <button class="t-filter-btn ${state.reviewTierFilter === 'red' ? 'active' : ''}" type="button" data-tier-filter="red">必复核红灯 (${counts.red})</button>
+          <button class="t-filter-btn ${state.reviewTierFilter === 'yellow' ? 'active' : ''}" type="button" data-tier-filter="yellow">抽检/核对 (${counts.yellow})</button>
+          <button class="t-filter-btn ${state.reviewTierFilter === 'green' ? 'active' : ''}" type="button" data-tier-filter="green">免审绿灯 (${counts.green})</button>
         </div>
         ${state.classes.length ? `
           <select class="review-class-select" style="height:34px;padding:0 10px;border:1px solid var(--line-strong);border-radius:999px;font-size:12px;background:#fff">
             <option value="all">全部班级</option>
             ${state.classes.map(c => `<option value="${esc(c.id)}" ${String(state.reviewClassFilter) === String(c.id) ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}
           </select>` : ''}
-        <label class="t-searchbox" style="max-width:none;flex:1;min-width:160px">
+        <label class="t-searchbox" style="max-width:none;flex:1;min-width:140px">
           ${ICON('i-search', 'ic sm')}
           <input class="review-search-input" type="search" value="${esc(state.reviewSearch)}" placeholder="搜索学生、题目或编号">
         </label>
@@ -2443,29 +2758,17 @@ function renderReviewBoard(containerSel) {
       <div class="review-list-body">
       ${visible.length ? `
         <div class="batch-bar">
-          <span>已勾选 <b>${selectedCount}</b> 份提交</span>
+          <span>已选 <b>${selectedCount}</b> 份</span>
           <div class="batch-bar-actions">
-            <button class="btn btn-ghost btn-sm" type="button" data-select-all-green>勾选筛选内绿灯 (${visibleGreenCount})</button>
-            ${selectedCount ? `<button class="btn btn-ghost btn-sm" type="button" data-clear-batch-sel>清空勾选</button>` : ''}
+            <button class="btn btn-ghost btn-sm" type="button" data-select-all-green>全选绿灯 (${visibleGreenCount})</button>
+            ${selectedCount ? `<button class="btn btn-ghost btn-sm" type="button" data-clear-batch-sel>清空</button>` : ''}
             <button class="btn btn-primary btn-sm" type="button" data-batch-publish-reviews ${selectedCount && !state.batchPublishing ? '' : 'disabled'}>
-              ${state.batchPublishing ? '批量发布中…' : `一键批量采纳 AI 建议并发布 (${selectedCount})`}
+              ${state.batchPublishing ? '发布中…' : `一键发布 (${selectedCount})`}
             </button>
           </div>
         </div>
         <div class="t-submission-list">
-          ${visible.map(r => `
-            <div class="t-sub-wrap">
-              <input type="checkbox" class="t-sub-check" data-batch-check="${esc(r.reviewId)}" ${state.selectedBatchReviews.has(String(r.reviewId)) ? 'checked' : ''} aria-label="勾选复核 #${esc(r.reviewId)}">
-              <button class="t-submission-row${String(r.reviewId) === String(currentId) ? ' selected' : ''}" type="button" data-select-review="${esc(r.reviewId)}">
-                <span class="t-student-avatar blue">${esc((r.studentName || 'S').slice(0, 1).toUpperCase())}</span>
-                <span class="t-submission-main">
-                  <b>${esc(r.studentName)} · ${esc(r.questionTitle)}</b>
-                  <span>复核 #${esc(r.reviewId)} · 提交 #${esc(r.submissionId ?? '—')}（第 ${esc(r.submissionVersion || 1)}/${esc(r.totalSubmissions || 1)} 版） · 沙箱 ${r.testScore !== null ? esc(r.testScore) : '—'} · AI建议 ${r.aiTotalScore !== null ? esc(r.aiTotalScore) : '—'} · ${usedAiBadge(r.usedAi)}</span>
-                </span>
-                <span class="tier-badge tier-${esc(r.tierInfo.tier)}" title="${esc(r.tierInfo.reason)}">${esc(r.tierInfo.label)}</span>
-                ${ICON('i-chev', 'ic sm t-row-chevron')}
-              </button>
-            </div>`).join('')}
+          ${visible.map(r => renderReviewRowHtml(r, currentId)).join('')}
         </div>` : `
         <div class="t-empty-state">
           ${ICON('i-check')}
@@ -2477,7 +2780,7 @@ function renderReviewBoard(containerSel) {
 
     <aside class="t-card t-card-pad t-detail-card" aria-label="复核详情">
       <div class="t-card-title">
-        <div><button class="btn btn-ghost btn-sm review-back" type="button" data-review-back>返回提交列表</button><h3>提交详情与打分</h3><p>核对后输入最终成绩与评语，发布后写入后端</p></div>
+        <div><button class="btn btn-ghost btn-sm review-back" type="button" data-review-back>返回提交列表</button><h3>复核工作台</h3><p>左看代码与日志，右看风险诊断并直接打分（Ctrl+Enter 快速发布）</p></div>
       </div>
       <div class="t-detail-body review-detail-slot">
         ${currentId ? '<div class="empty" style="padding:48px 0">正在加载复核详情…</div>' : '<div class="t-empty-state"><b>未选择提交</b><span>从左侧选择一份待复核记录查看详情</span></div>'}
@@ -2501,29 +2804,17 @@ function renderReviewBoard(containerSel) {
     const selCnt = state.selectedBatchReviews.size;
     listBody.innerHTML = filtered.length ? `
       <div class="batch-bar">
-        <span>已勾选 <b>${selCnt}</b> 份提交</span>
+        <span>已选 <b>${selCnt}</b> 份</span>
         <div class="batch-bar-actions">
-          <button class="btn btn-ghost btn-sm" type="button" data-select-all-green>勾选筛选内绿灯 (${filteredGreenCount})</button>
-          ${selCnt ? `<button class="btn btn-ghost btn-sm" type="button" data-clear-batch-sel>清空勾选</button>` : ''}
+          <button class="btn btn-ghost btn-sm" type="button" data-select-all-green>全选绿灯 (${filteredGreenCount})</button>
+          ${selCnt ? `<button class="btn btn-ghost btn-sm" type="button" data-clear-batch-sel>清空</button>` : ''}
           <button class="btn btn-primary btn-sm" type="button" data-batch-publish-reviews ${selCnt && !state.batchPublishing ? '' : 'disabled'}>
-            ${state.batchPublishing ? '批量发布中…' : `一键批量采纳 AI 建议并发布 (${selCnt})`}
+            ${state.batchPublishing ? '发布中…' : `一键发布 (${selCnt})`}
           </button>
         </div>
       </div>
       <div class="t-submission-list">
-        ${filtered.map(r => `
-          <div class="t-sub-wrap">
-            <input type="checkbox" class="t-sub-check" data-batch-check="${esc(r.reviewId)}" ${state.selectedBatchReviews.has(String(r.reviewId)) ? 'checked' : ''} aria-label="勾选复核 #${esc(r.reviewId)}">
-            <button class="t-submission-row${String(r.reviewId) === String(selId) ? ' selected' : ''}" type="button" data-select-review="${esc(r.reviewId)}">
-              <span class="t-student-avatar blue">${esc((r.studentName || 'S').slice(0, 1).toUpperCase())}</span>
-              <span class="t-submission-main">
-                <b>${esc(r.studentName)} · ${esc(r.questionTitle)}</b>
-                <span>复核 #${esc(r.reviewId)} · 提交 #${esc(r.submissionId ?? '—')}（第 ${esc(r.submissionVersion || 1)}/${esc(r.totalSubmissions || 1)} 版） · 沙箱 ${r.testScore !== null ? esc(r.testScore) : '—'} · AI建议 ${r.aiTotalScore !== null ? esc(r.aiTotalScore) : '—'} · ${usedAiBadge(r.usedAi)}</span>
-              </span>
-              <span class="tier-badge tier-${esc(r.tierInfo.tier)}" title="${esc(r.tierInfo.reason)}">${esc(r.tierInfo.label)}</span>
-              ${ICON('i-chev', 'ic sm t-row-chevron')}
-            </button>
-          </div>`).join('')}
+        ${filtered.map(r => renderReviewRowHtml(r, selId)).join('')}
       </div>` : `
       <div class="t-empty-state">
         ${ICON('i-check')}
@@ -2589,82 +2880,133 @@ async function loadAndRenderReviewDetail(containerSel, reviewId) {
   if (!isSessionAlive(epoch, uid) || String(state.selectedReviewId) !== String(reviewId)) return;
 
   const maxScore = resolveReviewMaxScore(detail);
+  const tierInfo = PlatformApi.classifyReviewTier(detail, maxScore);
+  const flags = Array.isArray(detail.riskFlags) ? detail.riskFlags : [];
+  const isScript = flags.includes('script_suspected') || /疑似脚本/.test(tierInfo.label || '');
+  const riskBadgesHtml = renderReviewRiskBadges({ ...detail, tierInfo });
   const savedDraft = state.reviewDrafts.get(String(reviewId)) || { score: '', feedback: '' };
   const criteriaHtml = detail.criterionScores?.length
-    ? `<ul class="bullets" style="margin-top:10px">${detail.criterionScores.map(c =>
-        `<li><b>${esc(c.criterion)}</b>（${esc(c.score)} / ${esc(c.max_score)} 分）：${esc(c.reason)}</li>`
-      ).join('')}</ul>`
+    ? `<details><summary>展开评分细则 (${detail.criterionScores.length} 项)</summary><ul class="bullets" style="margin-top:6px">${detail.criterionScores.map(c =>
+        `<li><b>${esc(c.criterion)}</b>（${esc(c.score)} / ${esc(c.max_score)} 分）：${esc(c.reason || c.comment || '')}</li>`
+      ).join('')}</ul></details>`
     : '';
+  const codeLines = String(detail.code || '# 无源码内容').replace(/\r\n/g, '\n').split('\n');
+  const numberedCodeHtml = `<div class="review-code-lines">${codeLines.map((ln, idx) =>
+    `<div class="review-code-line"><span class="ln">${idx + 1}</span><span class="src">${esc(ln || ' ')}</span></div>`
+  ).join('')}</div>`;
+  const conciseWarn = detail.warningSummary || detail.warningMessage || '';
 
   slot.innerHTML = `
-    <div class="t-detail-student">
-      <span class="t-student-avatar blue">${esc((detail.studentName || 'S').slice(0, 1).toUpperCase())}</span>
-      <div>
-        <b>${esc(detail.studentName)}</b>
-        <span>复核 #${esc(detail.reviewId)}${detail.submissionId ? ` · 提交 #${esc(detail.submissionId)}` : ''}${detail.createdAt ? ` · ${esc(formatTime(detail.createdAt))}` : ''}</span>
-      </div>
-    </div>
-    <div class="t-detail-task">${esc(detail.questionTitle)} ${taskLevelBadge(detail.taskLevel)} ${usedAiBadge(detail.usedAi)}</div>
-
-    ${detail.warningMessage ? `<div class="state-banner warn"><span>系统提醒：${esc(detail.warningMessage)}</span></div>` : ''}
-
-    <div class="review-metrics">
-      <div><span>沙箱测试分</span><b>${detail.testScore !== null ? esc(detail.testScore) : '—'}</b></div>
-      <div><span>AI 建议总分</span><b>${detail.aiTotalScore !== null ? esc(detail.aiTotalScore) : '—'}</b></div>
-      <div><span>本题满分上限</span><b>${esc(maxScore)}</b></div>
-    </div>
-
-    ${detail.aiFeedback || detail.aiLogicAnalysis || detail.aiIssues ? `
-      <div class="review-ai-box">
-        <div class="ai-flag" style="margin-bottom:8px"><span class="src src-ai">AI 初评草稿</span>仅供参考，不会自动填入正式表单</div>
-        ${detail.aiFeedback ? `<p>${esc(detail.aiFeedback)}</p>` : ''}
-        ${detail.aiLogicAnalysis ? `<p style="margin-top:6px"><b>逻辑分析：</b>${esc(detail.aiLogicAnalysis)}</p>` : ''}
-        ${detail.aiIssues && detail.aiIssues !== '无' ? `<p style="margin-top:6px;color:var(--err)"><b>问题定位：</b>${esc(detail.aiIssues)}</p>` : ''}
-        ${criteriaHtml}
-      </div>` : ''}
-
-    <div class="review-code-label">学生提交代码</div>
-    <pre class="t-code-sample"><code>${esc(detail.code || '# 无源码内容')}</code></pre>
-
-    ${detail.testLog ? `
-      <div class="review-code-label" style="margin-top:12px">沙箱运行日志</div>
-      <pre class="t-code-sample" style="max-height:140px"><code>${esc(detail.testLog)}</code></pre>` : ''}
-
-    ${detail.published ? `
-      <div class="t-resolved-note">
-        ${ICON('i-check', 'ic sm')}
-        <span>该提交已发布最终成绩（${detail.finalScore !== null ? esc(detail.finalScore) : '—'} 分），不可重复发布。</span>
-      </div>` : `
-      <div class="review-ref-bar">
-        <span>参考值：AI 建议分 ${detail.aiTotalScore !== null ? esc(detail.aiTotalScore) : '—'} / 沙箱 ${detail.testScore !== null ? esc(detail.testScore) : '—'}</span>
-        <button class="link" type="button" data-apply-ai-ref="${esc(detail.reviewId)}">显式引用 AI 建议</button>
-      </div>
-      <form class="review-publish-form" data-publish-review-form="${esc(detail.reviewId)}" data-max-score="${esc(maxScore)}">
-        <div class="form-row-2" style="margin-top:12px">
-          <div class="field" style="margin-bottom:10px">
-            <label>最终成绩（整数，0 – ${esc(maxScore)}）*</label>
-            <input name="final_score" type="number" step="1" min="0" max="${esc(maxScore)}" value="${esc(savedDraft.score)}" required placeholder="请手动输入 0–${esc(maxScore)} 的整数">
-          </div>
-          <div class="field" style="margin-bottom:10px">
-            <label>快捷评语模板</label>
-            <select class="feedback-preset-select">
-              <option value="">自定义填写</option>
-              <option value="代码逻辑清晰，测试用例与边界处理完整，确认通过。">逻辑清晰，确认通过</option>
-              <option value="核心思路正确，但边界条件或代码规范仍有改进空间，建议复盘优化。">核心正确，建议优化边界</option>
-              <option value="部分用例未通过，请结合沙箱日志排查分支与边界条件后重新提交。">未通过，请订正后重交</option>
-            </select>
+    <div class="review-wb-top">
+      <div class="review-wb-head-meta">
+        <div class="t-detail-student">
+          <span class="t-student-avatar blue">${esc((detail.studentName || 'S').slice(0, 1).toUpperCase())}</span>
+          <div>
+            <b>${esc(detail.studentName)} · ${esc(detail.questionTitle)}</b>
+            <span>复核 #${esc(detail.reviewId)}${detail.submissionId ? ` · 提交 #${esc(detail.submissionId)}` : ''}${detail.createdAt ? ` · ${esc(formatTime(detail.createdAt))}` : ''}</span>
+            <div class="review-wb-title-row">
+              ${taskLevelBadge(detail.taskLevel)}
+              ${isScript ? '' : usedAiBadge(detail.usedAi)}
+              ${riskBadgesHtml}
+            </div>
           </div>
         </div>
-        <div class="field" style="margin-bottom:12px">
-          <label>教师评语 *</label>
-          <textarea name="teacher_feedback" rows="3" required placeholder="请手动核对并填写给学生的评语">${esc(savedDraft.feedback)}</textarea>
+      </div>
+      <div class="review-wb-scores">
+        <div class="review-score-pill"><span>沙箱分</span><b>${detail.testScore !== null ? esc(detail.testScore) : '—'}</b></div>
+        <div class="review-score-pill"><span>AI 建议</span><b>${detail.aiTotalScore !== null ? esc(detail.aiTotalScore) : '—'}</b></div>
+        <div class="review-score-pill"><span>满分</span><b>${esc(maxScore)}</b></div>
+      </div>
+    </div>
+
+    <div class="review-wb-split">
+      <div class="review-wb-left">
+        <div class="review-code-tabs">
+          <div class="seg" role="tablist">
+            <button type="button" class="on" data-rev-code-tab="code">学生源码 (${codeLines.length} 行)</button>
+            <button type="button" data-rev-code-tab="log">沙箱运行日志</button>
+          </div>
         </div>
-        <div class="t-detail-foot" style="margin-top:8px">
-          <span class="t-detail-foot-note">仅接受 0–${esc(maxScore)} 整数分与非空评语</span>
-          <button class="btn btn-primary" type="submit">${ICON('i-check', 'ic sm')}发布最终成绩</button>
+        <div data-rev-code-panel="code">${numberedCodeHtml}</div>
+        <div data-rev-code-panel="log" hidden>
+          <pre class="t-code-sample review-wb-code"><code>${esc(detail.testLog || '暂无沙箱运行日志')}</code></pre>
         </div>
-      </form>`}
+      </div>
+
+      <div class="review-wb-right">
+        ${isScript ? `
+          <div class="review-risk-card">
+            <b>🤖 判定为疑似脚本 / Computer Use 代写</b>
+            <div>${esc(conciseWarn || '检测到异常输入突增或自动化特征，请结合左侧代码重点核验。')}</div>
+          </div>` : (conciseWarn ? `
+          <div class="review-risk-card ${tierInfo.tier === 'yellow' ? 'yellow' : ''}">
+            <b>⚠ 复核触发提醒（${esc(tierInfo.label)}）</b>
+            <div>${esc(conciseWarn)}</div>
+          </div>` : '')}
+
+        ${detail.appealStatus === 'pending' ? `
+          <div class="review-risk-card">
+            <b>📣 学生发起 48h 成绩复议</b>
+            <div>申诉理由：${esc(detail.appealReason || '申请复核')}</div>
+          </div>` : ''}
+
+        ${(detail.aiFeedback || detail.aiIssues || criteriaHtml) ? `
+          <div class="review-ai-compact">
+            <div class="ai-flag"><span class="src src-ai">AI 初评参考</span>${detail.aiTotalScore !== null ? `建议 ${esc(detail.aiTotalScore)} 分` : ''}</div>
+            ${detail.aiFeedback ? `<p>${esc(detail.aiFeedback)}</p>` : ''}
+            ${detail.aiIssues && detail.aiIssues !== '无' ? `<p style="color:var(--err)"><b>问题：</b>${esc(detail.aiIssues)}</p>` : ''}
+            ${criteriaHtml}
+          </div>` : ''}
+
+        ${detail.published ? `
+          <div class="t-resolved-note">
+            ${ICON('i-check', 'ic sm')}
+            <span>该提交已发布最终成绩（${detail.finalScore !== null ? esc(detail.finalScore) : '—'} 分），不可重复发布。</span>
+          </div>` : `
+          <div class="review-grade-card">
+            <div class="review-quick-actions">
+              <button type="button" data-apply-ai-ref="${esc(detail.reviewId)}">一键采纳 AI (${detail.aiTotalScore ?? detail.testScore ?? '—'}分)</button>
+              <button type="button" class="danger-quick" data-quick-zero-script>判 0 分（疑似脚本代写）</button>
+              <button type="button" data-quick-revise>建议订正重交</button>
+            </div>
+            <form class="review-publish-form" data-publish-review-form="${esc(detail.reviewId)}" data-max-score="${esc(maxScore)}">
+              <div class="form-row-2">
+                <div class="field">
+                  <label>最终成绩（0 – ${esc(maxScore)} 整数）*</label>
+                  <input name="final_score" type="number" step="1" min="0" max="${esc(maxScore)}" value="${esc(savedDraft.score)}" required placeholder="输入整数分">
+                </div>
+                <div class="field">
+                  <label>快捷评语</label>
+                  <select class="feedback-preset-select">
+                    <option value="">自定义填写</option>
+                    <option value="代码逻辑清晰，测试用例与边界处理完整，确认通过。">逻辑清晰，确认通过</option>
+                    <option value="核心思路正确，但边界条件或代码规范仍有改进空间，建议复盘优化。">核心正确，建议优化边界</option>
+                    <option value="部分用例未通过，请结合沙箱日志排查分支与边界条件后重新提交。">未通过，请订正后重交</option>
+                    <option value="检测到高度疑似脚本或外部 AI 代写行为，本次记 0 分，请联系教师进行口头代码复述核验。">疑似脚本代写（判0分）</option>
+                  </select>
+                </div>
+              </div>
+              <div class="field">
+                <label>教师评语 *</label>
+                <textarea name="teacher_feedback" rows="3" required placeholder="输入评语（Ctrl+Enter 快速发布并切换下一份）">${esc(savedDraft.feedback)}</textarea>
+              </div>
+              <div class="t-detail-foot" style="margin-top:6px">
+                <span class="t-detail-foot-note">Ctrl+Enter 发布 · ↑/↓ 切题</span>
+                <button class="btn btn-primary btn-sm" type="submit">${ICON('i-check', 'ic sm')}发布最终成绩</button>
+              </div>
+            </form>
+          </div>`}
+      </div>
+    </div>
   `;
+
+  $$('[data-rev-code-tab]', slot).forEach(btn => {
+    btn.addEventListener('click', () => {
+      const target = btn.dataset.revCodeTab;
+      $$('[data-rev-code-tab]', slot).forEach(b => b.classList.toggle('on', b.dataset.revCodeTab === target));
+      $$('[data-rev-code-panel]', slot).forEach(p => { p.hidden = p.dataset.revCodePanel !== target; });
+    });
+  });
 
   const scoreInput = $('input[name="final_score"]', slot);
   const fbTa = $('textarea[name="teacher_feedback"]', slot);
@@ -2677,11 +3019,29 @@ async function loadAndRenderReviewDetail(containerSel, reviewId) {
   };
   scoreInput?.addEventListener('input', saveReviewDraft);
   fbTa?.addEventListener('input', saveReviewDraft);
+  fbTa?.addEventListener('keydown', e => {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+      e.preventDefault();
+      $('[data-publish-review-form]', slot)?.requestSubmit();
+    }
+  });
   preset?.addEventListener('change', () => {
     if (preset.value && fbTa) {
       fbTa.value = preset.value;
       saveReviewDraft();
     }
+  });
+  $('[data-quick-zero-script]', slot)?.addEventListener('click', () => {
+    if (scoreInput) scoreInput.value = '0';
+    if (fbTa) fbTa.value = '检测到高度疑似脚本或外部 AI 代写行为，本次记 0 分，请联系任课教师进行代码思路复述核验。';
+    saveReviewDraft();
+    toast('已填入「疑似脚本代写 0 分」方案，核对后可按 Ctrl+Enter 发布');
+  });
+  $('[data-quick-revise]', slot)?.addEventListener('click', () => {
+    const base = detail.testScore !== null ? Math.round(detail.testScore) : 0;
+    if (scoreInput) scoreInput.value = String(Math.max(0, Math.min(maxScore, base)));
+    if (fbTa) fbTa.value = '部分用例或边界条件未通过，请结合页面中的逐行改进建议订正代码后重新提交。';
+    saveReviewDraft();
   });
   const applyRefBtn = $('[data-apply-ai-ref]', slot);
   applyRefBtn?.addEventListener('click', () => {
@@ -2694,7 +3054,7 @@ async function loadAndRenderReviewDetail(containerSel, reviewId) {
       fbTa.value = detail.aiFeedback;
     }
     saveReviewDraft();
-    toast('已填入 AI 建议，请教师核对后再发布');
+    toast('已填入 AI 建议，核对后可按 Ctrl+Enter 发布');
   });
 }
 
@@ -3089,6 +3449,64 @@ $$('[data-login-role]').forEach(btn => {
 
 $('#loginApiBase')?.addEventListener('input', e => updateHttpWarn(e.target.value));
 
+let pendingJoinInviteCode = '';
+let loginInviteMode = 'register'; // register | login
+let activeInviteClassId = null;
+let lastRosterCreatedAccounts = [];
+
+function parseJoinCodeFromHash() {
+  const hash = location.hash.replace(/^#\/?/, '');
+  const [pathPart, queryStr] = hash.split('?');
+  if (pathPart !== 'join') return '';
+  const code = new URLSearchParams(queryStr || '').get('code') || '';
+  return code.trim().toUpperCase();
+}
+
+async function setupLoginInviteBanner(code) {
+  pendingJoinInviteCode = (code || '').trim().toUpperCase();
+  const banner = $('#loginInviteBanner');
+  const infoEl = $('#loginInviteInfo');
+  const submitBtn = $('#loginSubmitBtn');
+  if (!banner || !infoEl) return;
+  if (!pendingJoinInviteCode) {
+    banner.hidden = true;
+    if (submitBtn) submitBtn.innerHTML = `登录进入系统 ${ICON('i-arrow', 'ic sm')}`;
+    return;
+  }
+  setLoginRole('student');
+  banner.hidden = false;
+  infoEl.textContent = `🎓 正在验证班级邀请码 ${pendingJoinInviteCode}…`;
+  try {
+    const info = await PlatformApi.getClassInviteInfo(pendingJoinInviteCode);
+    infoEl.textContent = `🎓 受邀加入「${info.name}」（${info.term || '当前学期'} · 教师：${info.teacher_name}）`;
+  } catch (err) {
+    infoEl.textContent = `⚠ 邀请码 ${pendingJoinInviteCode} 无效或已关闭：${err.message}`;
+  }
+  const syncModeUI = () => {
+    $$('[data-invite-mode]').forEach(b => b.classList.toggle('on', b.dataset.inviteMode === loginInviteMode));
+    if (submitBtn) {
+      submitBtn.innerHTML = loginInviteMode === 'register'
+        ? `注册学生账号并加入班级 ${ICON('i-arrow', 'ic sm')}`
+        : `登录并自动加入班级 ${ICON('i-arrow', 'ic sm')}`;
+    }
+  };
+  syncModeUI();
+}
+
+$$('[data-invite-mode]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    loginInviteMode = btn.dataset.inviteMode === 'login' ? 'login' : 'register';
+    setLoginRole('student');
+    $$('[data-invite-mode]').forEach(b => b.classList.toggle('on', b.dataset.inviteMode === loginInviteMode));
+    const submitBtn = $('#loginSubmitBtn');
+    if (submitBtn && pendingJoinInviteCode) {
+      submitBtn.innerHTML = loginInviteMode === 'register'
+        ? `注册学生账号并加入班级 ${ICON('i-arrow', 'ic sm')}`
+        : `登录并自动加入班级 ${ICON('i-arrow', 'ic sm')}`;
+    }
+  });
+});
+
 $('#loginForm').addEventListener('submit', async e => {
   e.preventDefault();
   const btn = $('#loginSubmitBtn');
@@ -3110,8 +3528,25 @@ $('#loginForm').addEventListener('submit', async e => {
   }
 
   btn.disabled = true;
-  btn.textContent = '正在验证身份…';
+  btn.textContent = pendingJoinInviteCode && loginInviteMode === 'register' ? '正在注册并加入班级…' : '正在验证身份…';
   try {
+    if (pendingJoinInviteCode && loginInviteMode === 'register') {
+      const { token, user, classInfo, baseUrl } = await PlatformApi.registerAndJoinClass(
+        { username, password, inviteCode: pendingJoinInviteCode },
+        urlCheck.url,
+      );
+      const joinedName = classInfo?.class_name || '目标班级';
+      pendingJoinInviteCode = '';
+      resetAppData();
+      PlatformApi.commitSession(token, user, baseUrl);
+      state.user = user;
+      location.hash = '#/s-home';
+      enterAuthenticatedShell();
+      await syncAllData({ silent: true });
+      toast(`注册成功！已自动加入班级「${joinedName}」`);
+      return;
+    }
+
     const { token, user, baseUrl } = await PlatformApi.login(username, password, urlCheck.url);
     if (user.role !== state.selectedLoginRole) {
       const actualLabel = ROLE_META[user.role]?.label || user.role;
@@ -3119,18 +3554,32 @@ $('#loginForm').addEventListener('submit', async e => {
       throw new Error(`账号「${user.username}」的实际身份为「${actualLabel}」，与当前选择的「${chosenLabel}」入口不符，请切换到「${actualLabel}」选项卡登录。`);
     }
 
+    const joinCode = pendingJoinInviteCode;
+    pendingJoinInviteCode = '';
     resetAppData();
     PlatformApi.commitSession(token, user, baseUrl);
     state.user = user;
+    let joinMsg = '';
+    if (joinCode && user.role === 'student') {
+      try {
+        const jRes = await PlatformApi.joinClassByCode(joinCode);
+        joinMsg = jRes?.message || '';
+      } catch (jErr) {
+        joinMsg = `入班失败：${jErr.message}`;
+      }
+      location.hash = '#/s-home';
+    }
     enterAuthenticatedShell();
     await syncAllData({ silent: true });
-    toast(`欢迎回来，${user.username}（${ROLE_META[user.role]?.label || user.role}）`);
+    toast(joinMsg || `欢迎回来，${user.username}（${ROLE_META[user.role]?.label || user.role}）`);
   } catch (err) {
     errBox.textContent = err.message;
     errBox.classList.add('show');
   } finally {
     btn.disabled = false;
-    btn.innerHTML = `登录进入系统 ${ICON('i-arrow', 'ic sm')}`;
+    btn.innerHTML = pendingJoinInviteCode && loginInviteMode === 'register'
+      ? `注册学生账号并加入班级 ${ICON('i-arrow', 'ic sm')}`
+      : `登录进入系统 ${ICON('i-arrow', 'ic sm')}`;
   }
 });
 
@@ -3347,6 +3796,33 @@ function switchConsoleTab(tabKey) {
   $$(':scope > .console-body > .tab-page', scope).forEach(p => p.classList.toggle('on', p.dataset.p === tabKey));
 }
 
+function renderPreviewRunResults(task, results, modeLabel) {
+  const outEl = $('#runOut');
+  if (!outEl || !Array.isArray(results)) return;
+  const checked = results.filter(r => r.passed !== null && r.passed !== undefined);
+  const passCount = checked.filter(r => r.passed === true).length;
+  const sumText = checked.length
+    ? `${passCount} / ${checked.length} 公开样例通过`
+    : '代码执行完成';
+
+  outEl.innerHTML = `
+    <div class="run-sum">${esc(sumText)} <small>${esc(modeLabel)}</small></div>
+    ${results.map(r => {
+      const cls = r.error || r.passed === false ? 'err-c' : 'ok-c';
+      const ic = r.error || r.passed === false ? ICON('i-x', 'ic sm') : ICON('i-check', 'ic sm');
+      return `
+        <div class="run-row">
+          <span class="${cls}">${ic}</span>
+          <span class="lbl">${esc(r.label)}</span>
+          <span><em>输入</em>${esc(r.input || '（无）')}</span>
+          <span><em>期望</em>${esc(r.expected || '—')}</span>
+          <span class="${cls}"><em>实际</em>${esc(r.error ? '运行出错' : (r.actual || '（无输出）'))}</span>
+        </div>
+        ${r.stdout && task?.entryPoint ? `<div class="run-stdout">stdout：${esc(r.stdout)}</div>` : ''}
+        ${r.error ? `<pre class="run-err-pre">${esc(r.error)}</pre>` : ''}`;
+    }).join('')}`;
+}
+
 async function runSamplePreview() {
   const task = getCurrentTask();
   if (!task || task !== displayedWorkspaceTask) return;
@@ -3370,6 +3846,7 @@ async function runSamplePreview() {
   const epoch = sessionEpoch;
   const uid = state.user?.id;
   let results = null;
+  let runMode = 'pyodide';
   let modeLabel = '浏览器本地 Pyodide 试运行 · 不计入正式提交 · 不含隐藏用例';
   let localErrMsg = '';
   try {
@@ -3387,6 +3864,7 @@ async function runSamplePreview() {
       const serverPreview = await PlatformApi.previewRunSample(task.id, rawCode);
       if (!isSessionAlive(epoch, uid) || displayedWorkspaceTask !== task) return;
       results = Array.isArray(serverPreview?.results) ? serverPreview.results : [];
+      runMode = 'server_preview';
       modeLabel = '同源隔离沙箱独立预览（公开样例） · 不计入正式提交 · 不含隐藏用例';
     } catch (fallbackErr) {
       if (!isSessionAlive(epoch, uid) || displayedWorkspaceTask !== task) return;
@@ -3409,28 +3887,14 @@ async function runSamplePreview() {
 
   try {
     if (!isSessionAlive(epoch, uid) || displayedWorkspaceTask !== task) return;
-    const checked = results.filter(r => r.passed !== null);
-    const passCount = checked.filter(r => r.passed === true).length;
-    const sumText = checked.length
-      ? `${passCount} / ${checked.length} 公开样例通过`
-      : '代码执行完成';
-
-    outEl.innerHTML = `
-      <div class="run-sum">${esc(sumText)} <small>${esc(modeLabel)}</small></div>
-      ${results.map(r => {
-        const cls = r.error || r.passed === false ? 'err-c' : 'ok-c';
-        const ic = r.error || r.passed === false ? ICON('i-x', 'ic sm') : ICON('i-check', 'ic sm');
-        return `
-          <div class="run-row">
-            <span class="${cls}">${ic}</span>
-            <span class="lbl">${esc(r.label)}</span>
-            <span><em>输入</em>${esc(r.input || '（无）')}</span>
-            <span><em>期望</em>${esc(r.expected || '—')}</span>
-            <span class="${cls}"><em>实际</em>${esc(r.error ? '运行出错' : (r.actual || '（无输出）'))}</span>
-          </div>
-          ${r.stdout && task.entryPoint ? `<div class="run-stdout">stdout：${esc(r.stdout)}</div>` : ''}
-          ${r.error ? `<pre class="run-err-pre">${esc(r.error)}</pre>` : ''}`;
-      }).join('')}`;
+    lastPreviewRunByTask.set(String(task.id), {
+      code: rawCode,
+      mode: runMode,
+      modeLabel,
+      results,
+      ranAt: Date.now(),
+    });
+    renderPreviewRunResults(task, results, modeLabel);
   } finally {
     if (displayedWorkspaceTask === task) btn.disabled = false;
   }
@@ -3587,6 +4051,30 @@ function handleStudentTabSwitch() {
   }
 }
 
+function isChallengeWorkspaceActive() {
+  return Boolean(
+    state.user?.role === 'student' &&
+    $('.view.active')?.dataset.view === 's-workspace' &&
+    displayedWorkspaceTask?.taskLevel === 'challenge'
+  );
+}
+
+function recordChallengeScreenshotAttempt(label) {
+  if (!isChallengeWorkspaceActive()) return;
+  const tid = String(displayedWorkspaceTask.id);
+  const bm = getOrCreateBehavior(tid);
+  const note = `检测到疑似截屏/打印操作（${label}）`;
+  if (!bm.anomalyNotes.includes(note)) bm.anomalyNotes.push(note);
+  setChallengePrivacyCurtain(true, {
+    holdMs: 2200,
+    reason: `检测到疑似截屏/打印操作（${label}），题面与代码已立即黑屏遮蔽并记入过程核验记录。`,
+  });
+  try {
+    if (navigator.clipboard?.writeText) navigator.clipboard.writeText('').catch(() => {});
+  } catch { /* ignore */ }
+  toast('🔒 挑战任务禁止截图、录屏或打印题面（已遮蔽内容并记录）');
+}
+
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     setChallengePrivacyCurtain(true);
@@ -3602,16 +4090,62 @@ window.addEventListener('blur', () => {
 window.addEventListener('focus', () => {
   setChallengePrivacyCurtain(false);
 });
-// 挑战任务防截图/防打印快捷键拦截
-document.addEventListener('keydown', e => {
-  if (state.user?.role !== 'student' || $('.view.active')?.dataset.view !== 's-workspace') return;
-  if (displayedWorkspaceTask?.taskLevel !== 'challenge') return;
-  const k = (e.key || '').toLowerCase();
-  const isPrintOrShot = e.key === 'PrintScreen' || ((e.ctrlKey || e.metaKey) && k === 'p') || ((e.ctrlKey || e.metaKey) && e.shiftKey && k === 's');
-  if (isPrintOrShot) {
-    e.preventDefault();
-    toast('🔒 挑战任务禁止截图、录屏或打印题面（当前页面已启用身份水印）');
+document.documentElement.addEventListener('mouseleave', () => {
+  if (isChallengeWorkspaceActive()) {
+    setChallengePrivacyCurtain(true, {
+      reason: '鼠标离开答题窗口区域，已自动遮蔽题面与代码（移回页面或继续输入即恢复）。',
+    });
   }
+});
+document.documentElement.addEventListener('mouseenter', () => {
+  if (!privacyCurtainTimer && document.hasFocus() && !document.hidden) {
+    setChallengePrivacyCurtain(false);
+  }
+});
+// 挑战任务防截图/防打印快捷键拦截（同时覆盖 keydown 与 keyup 以拦截 PrintScreen / Win+Shift+S / QQ微信截图 / 打印）
+function handleChallengeGuardKey(e, phase) {
+  if (!isChallengeWorkspaceActive()) return;
+  const k = (e.key || '').toLowerCase();
+  const isPrintScreen = e.key === 'PrintScreen' || e.code === 'PrintScreen' || e.keyCode === 44;
+  const isPrint = (e.ctrlKey || e.metaKey) && k === 'p';
+  const isBrowserShot = (e.ctrlKey || e.metaKey) && e.shiftKey && (k === 's' || k === 'a' || k === '3' || k === '4' || k === '5');
+  const isToolShot = (e.altKey && k === 'a') || (e.ctrlKey && e.altKey && k === 'a');
+  const isMetaTrigger = phase === 'keydown' && (e.key === 'Meta' || e.key === 'OS');
+
+  if (isPrintScreen || isPrint || isBrowserShot || isToolShot) {
+    e.preventDefault();
+    e.stopPropagation();
+    const label = isPrintScreen ? 'PrintScreen' : (isPrint ? '打印快捷键' : '截图快捷键');
+    recordChallengeScreenshotAttempt(label);
+    return;
+  }
+  if (isMetaTrigger) {
+    setChallengePrivacyCurtain(true, {
+      holdMs: 1600,
+      reason: '检测到系统功能键触发，题面与代码已临时遮蔽以防系统截屏。',
+    });
+    return;
+  }
+  // 正常在编辑器内打字时自动解除因鼠标移出触发的遮罩
+  if (phase === 'keydown' && !privacyCurtainTimer && document.activeElement === $('#codeInput')) {
+    setChallengePrivacyCurtain(false);
+  }
+}
+document.addEventListener('keydown', e => handleChallengeGuardKey(e, 'keydown'), true);
+document.addEventListener('keyup', e => handleChallengeGuardKey(e, 'keyup'), true);
+// 挑战任务禁止题面右键菜单、复制与拖选
+$('#workspaceQuestion')?.addEventListener('contextmenu', e => {
+  if (!isChallengeWorkspaceActive()) return;
+  e.preventDefault();
+  toast('🔒 挑战任务题面禁止右键菜单与复制');
+});
+$('#workspaceQuestion')?.addEventListener('copy', e => {
+  if (!isChallengeWorkspaceActive()) return;
+  e.preventDefault();
+  toast('🔒 挑战任务禁止复制题面');
+});
+window.addEventListener('beforeprint', () => {
+  if (isChallengeWorkspaceActive()) recordChallengeScreenshotAttempt('浏览器打印');
 });
 $('#submitBlockResetBtn')?.addEventListener('click', () => {
   resetChallengeAttempt(getCurrentTask(), { requireConfirm: true });
@@ -3635,6 +4169,38 @@ $('#newRoundBtn')?.addEventListener('click', () => {
 });
 $('#aiToggle')?.addEventListener('click', () => setAI(!ws.classList.contains('with-ai')));
 $('#aiClose')?.addEventListener('click', () => setAI(false));
+$('#aiExpandBtn')?.addEventListener('click', () => {
+  if (!ws) return;
+  const isWide = ws.classList.toggle('ai-wide');
+  const btn = $('#aiExpandBtn');
+  if (btn) {
+    btn.setAttribute('aria-pressed', isWide ? 'true' : 'false');
+    btn.textContent = isWide ? '还原' : '展开';
+  }
+});
+$('#aiClearBtn')?.addEventListener('click', () => {
+  const tid = String(state.currentTaskId ?? '');
+  if (tid) {
+    aiChatHtmlByTask.delete(tid);
+    aiTurnsByTask.delete(tid);
+  }
+  initAiWelcome();
+  toast('已清空当前题目对话');
+});
+$('#aiBody')?.addEventListener('click', async e => {
+  const copyBtn = e.target.closest('.ai-copy-code');
+  if (!copyBtn) return;
+  const codeText = copyBtn.closest('.ai-code-block')?.querySelector('code')?.textContent ?? '';
+  if (!codeText) return;
+  try {
+    await navigator.clipboard.writeText(codeText);
+    const prev = copyBtn.textContent;
+    copyBtn.textContent = '已复制';
+    setTimeout(() => { copyBtn.textContent = prev || '复制'; }, 1400);
+  } catch {
+    toast('复制失败，请手动选中代码复制');
+  }
+});
 $('#kbSelect')?.addEventListener('change', async e => {
   const targetKbId = e.target.value;
   state.selectedKbId = targetKbId;
@@ -3649,11 +4215,21 @@ $('#kbSelect')?.addEventListener('change', async e => {
     renderWorkspaceDocs();
   }
 });
+const resizeAiInput = () => {
+  const el = $('#aiInput');
+  if (!el) return;
+  el.style.height = 'auto';
+  el.style.height = `${Math.max(40, Math.min(120, el.scrollHeight))}px`;
+};
+$('#aiInput')?.addEventListener('input', resizeAiInput);
 $('#aiSend')?.addEventListener('click', async () => {
   const input = $('#aiInput');
   const sent = input.value;
   const epoch = sessionEpoch;
-  if (await askAi(sent) && epoch === sessionEpoch && input.value === sent) input.value = '';
+  if (await askAi(sent) && epoch === sessionEpoch && input.value === sent) {
+    input.value = '';
+    resizeAiInput();
+  }
 });
 window.visualViewport?.addEventListener('resize', () => {
   const viewport = window.visualViewport;
@@ -3670,7 +4246,7 @@ $('#aiInput')?.addEventListener('keydown', e => {
     $('#aiSend').click();
   }
 });
-$$('.chips button').forEach(b => b.addEventListener('click', () => askAi(b.textContent)));
+$$('.chips button').forEach(b => b.addEventListener('click', () => askAi(b.dataset.prompt || b.textContent)));
 
 $('#aUserRoleSeg')?.addEventListener('click', e => {
   const b = e.target.closest('[data-ur]');
@@ -3743,6 +4319,27 @@ document.addEventListener('click', async e => {
   const editCls = e.target.closest('[data-edit-class]');
   if (editCls) {
     openClassModal(editCls.dataset.editClass);
+    return;
+  }
+  const inviteCls = e.target.closest('[data-invite-class]');
+  if (inviteCls) {
+    openInviteClassModal(inviteCls.dataset.inviteClass);
+    return;
+  }
+  if (e.target.closest('[data-open-join-modal]')) {
+    openJoinClassModal('');
+    return;
+  }
+  if (e.target.closest('[data-open-roster-import]')) {
+    openRosterImportModal();
+    return;
+  }
+  const appealBtn = e.target.closest('[data-open-appeal]');
+  if (appealBtn) {
+    $('#appealModalErr')?.classList.remove('show');
+    $('#appealForm')?.reset();
+    if ($('#appealSubId')) $('#appealSubId').value = appealBtn.dataset.openAppeal;
+    openModal('appealModal');
     return;
   }
   const delCls = e.target.closest('[data-del-class]');
@@ -4587,6 +5184,51 @@ function applyUiTheme(theme) {
     });
   }
 
+  // 工作台左右拖拽调整编辑器/AI 辅导面板宽度
+  const resAi = $('#wsResizerAi');
+  if (wsEl && resAi) {
+    try {
+      const savedAi = Number(localStorage.getItem('pyke_ws_ai_w'));
+      if (savedAi >= 360 && savedAi <= 760) {
+        wsEl.style.setProperty('--ws-ai-w', `${savedAi}px`);
+      }
+    } catch { /* ignore */ }
+
+    const applyAiW = px => {
+      const clamped = Math.max(360, Math.min(760, Math.round(px)));
+      wsEl.classList.remove('ai-wide');
+      const expBtn = $('#aiExpandBtn');
+      if (expBtn) { expBtn.setAttribute('aria-pressed', 'false'); expBtn.textContent = '展开'; }
+      wsEl.style.setProperty('--ws-ai-w', `${clamped}px`);
+      try { localStorage.setItem('pyke_ws_ai_w', String(clamped)); } catch { /* ignore */ }
+    };
+
+    resAi.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      resAi.setPointerCapture(e.pointerId);
+      resAi.classList.add('active');
+      wsEl.classList.add('resizing');
+      const startX = e.clientX;
+      const startW = $('#workspaceAi')?.getBoundingClientRect().width || 460;
+      const onMove = mv => applyAiW(startW - (mv.clientX - startX));
+      const onUp = () => {
+        resAi.classList.remove('active');
+        wsEl.classList.remove('resizing');
+        resAi.removeEventListener('pointermove', onMove);
+        resAi.removeEventListener('pointerup', onUp);
+        resAi.removeEventListener('pointercancel', onUp);
+      };
+      resAi.addEventListener('pointermove', onMove);
+      resAi.addEventListener('pointerup', onUp);
+      resAi.addEventListener('pointercancel', onUp);
+    });
+    resAi.addEventListener('keydown', e => {
+      const curW = $('#workspaceAi')?.getBoundingClientRect().width || 460;
+      if (e.key === 'ArrowLeft') { e.preventDefault(); applyAiW(curW + 24); }
+      if (e.key === 'ArrowRight') { e.preventDefault(); applyAiW(curW - 24); }
+    });
+  }
+
   // 工作台上下拖拽调整代码区/控制台高度
   const resY = $('#wsResizerY');
   const consoleEl = $('#wsConsole');
@@ -4631,14 +5273,311 @@ function applyUiTheme(theme) {
   }
 })();
 
+  /* ==================== 邀请二维码、学生入班、批量导入与复议弹窗逻辑 ==================== */
+  function buildJoinUrl(inviteCode) {
+    const origin = location.origin && location.origin !== 'null' ? location.origin : PlatformApi.getOrigin();
+    return `${origin}/#/join?code=${encodeURIComponent(String(inviteCode || '').trim().toUpperCase())}`;
+  }
+
+  function renderInviteModalContent(cls) {
+    if (!cls) return;
+    activeInviteClassId = cls.id;
+    $('#inviteClassModalTitle').textContent = `邀请学生加入「${cls.name}」`;
+    $('#inviteClassSub').textContent = `${cls.term || '当前学期'} · 授课教师：${cls.teacherName || state.user?.username || '任课教师'}（支持扫码注册或直接登录入班）`;
+    const code = cls.inviteCode || '------';
+    const joinUrl = buildJoinUrl(code);
+    $('#inviteCodeText').textContent = code;
+    $('#inviteLinkText').textContent = joinUrl;
+    if ($('#inviteEnabledCheck')) $('#inviteEnabledCheck').checked = cls.inviteEnabled !== false;
+    const qrMount = $('#inviteQrMount');
+    if (qrMount) {
+      if (cls.inviteEnabled === false) {
+        qrMount.innerHTML = '<div style="font-size:12px;color:var(--text-3);text-align:center;padding:16px">当前邀请已关闭<br>勾选右侧开关重新开启</div>';
+      } else if (window.QrLite?.toSvg && cls.inviteCode) {
+        qrMount.innerHTML = window.QrLite.toSvg(joinUrl, { size: 192 });
+      } else {
+        qrMount.innerHTML = `<div style="font-family:var(--mono);font-size:20px;font-weight:700">${esc(code)}</div>`;
+      }
+    }
+  }
+
+  async function openInviteClassModal(classId) {
+    let cls = state.classes.find(c => String(c.id) === String(classId));
+    if (!cls) return;
+    if (!cls.inviteCode) {
+      try {
+        const updated = await PlatformApi.updateClassInviteCode(cls.id, { refresh: true });
+        cls.inviteCode = updated.invite_code || cls.inviteCode;
+        cls.inviteEnabled = updated.invite_enabled !== false;
+      } catch (err) {
+        toast(`获取邀请码失败：${err.message}`);
+      }
+    }
+    renderInviteModalContent(cls);
+    openModal('inviteClassModal');
+  }
+
+  $('#copyInviteLinkBtn')?.addEventListener('click', async () => {
+    const link = $('#inviteLinkText')?.textContent || '';
+    if (!link) return;
+    try { await navigator.clipboard.writeText(link); toast('已复制入班链接'); } catch { toast('请手动复制链接'); }
+  });
+  $('#copyInviteCodeBtn')?.addEventListener('click', async () => {
+    const code = $('#inviteCodeText')?.textContent || '';
+    if (!code) return;
+    try { await navigator.clipboard.writeText(code); toast(`已复制邀请码：${code}`); } catch { toast('请手动复制邀请码'); }
+  });
+  $('#refreshInviteCodeBtn')?.addEventListener('click', async () => {
+    if (!activeInviteClassId) return;
+    try {
+      const updated = await PlatformApi.updateClassInviteCode(activeInviteClassId, { refresh: true });
+      const cls = state.classes.find(c => String(c.id) === String(activeInviteClassId));
+      if (cls) {
+        cls.inviteCode = updated.invite_code || '';
+        cls.inviteEnabled = updated.invite_enabled !== false;
+        renderInviteModalContent(cls);
+        renderCurrentRoleViews();
+      }
+      toast(`已生成新邀请码：${updated.invite_code}`);
+    } catch (err) { toast(`刷新失败：${err.message}`); }
+  });
+  $('#inviteEnabledCheck')?.addEventListener('change', async e => {
+    if (!activeInviteClassId) return;
+    try {
+      const updated = await PlatformApi.updateClassInviteCode(activeInviteClassId, { enabled: e.target.checked });
+      const cls = state.classes.find(c => String(c.id) === String(activeInviteClassId));
+      if (cls) {
+        cls.inviteEnabled = updated.invite_enabled !== false;
+        renderInviteModalContent(cls);
+      }
+      toast(e.target.checked ? '已开启扫码/邀请码入班' : '已关闭该班级自助入班');
+    } catch (err) {
+      toast(`更新开关失败：${err.message}`);
+      e.target.checked = !e.target.checked;
+    }
+  });
+
+  async function openJoinClassModal(prefillCode = '') {
+    $('#joinClassErr')?.classList.remove('show');
+    const input = $('#joinCodeInput');
+    const preview = $('#joinClassPreview');
+    if (input) input.value = (prefillCode || '').toUpperCase();
+    if (preview) { preview.hidden = true; preview.textContent = ''; }
+    openModal('joinClassModal');
+    if (prefillCode) {
+      try {
+        const info = await PlatformApi.getClassInviteInfo(prefillCode);
+        if (preview) {
+          preview.textContent = `目标班级：${info.name}（${info.term || '当前学期'} · 授课教师：${info.teacher_name}）`;
+          preview.hidden = false;
+        }
+      } catch (err) {
+        if ($('#joinClassErr')) {
+          $('#joinClassErr').textContent = err.message;
+          $('#joinClassErr').classList.add('show');
+        }
+      }
+    }
+  }
+
+  $('#joinClassForm')?.addEventListener('submit', async e => {
+    e.preventDefault();
+    const errBox = $('#joinClassErr');
+    errBox?.classList.remove('show');
+    const code = ($('#joinCodeInput')?.value || '').trim().toUpperCase();
+    if (!code) return;
+    const btn = $('#joinClassSubmitBtn');
+    btn.disabled = true;
+    btn.textContent = '加入中…';
+    try {
+      const res = await PlatformApi.joinClassByCode(code);
+      closeModal('joinClassModal');
+      if (location.hash.startsWith('#/join')) location.hash = '#/s-home';
+      toast(res.message || '已成功加入班级');
+      await syncAllData({ silent: true });
+    } catch (err) {
+      if (errBox) { errBox.textContent = err.message; errBox.classList.add('show'); }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '确认加入班级';
+    }
+  });
+
+  function openRosterImportModal() {
+    $('#rosterImportErr')?.classList.remove('show');
+    if ($('#rosterFileInput')) $('#rosterFileInput').value = '';
+    if ($('#rosterPreviewMount')) $('#rosterPreviewMount').innerHTML = '';
+    if ($('#commitRosterBtn')) $('#commitRosterBtn').disabled = true;
+    if ($('#exportCreatedCredsBtn')) $('#exportCreatedCredsBtn').hidden = true;
+    lastRosterCreatedAccounts = [];
+    openModal('rosterImportModal');
+  }
+
+  $('#downloadRosterTplBtn')?.addEventListener('click', async () => {
+    try {
+      const blob = await PlatformApi.downloadRosterTemplate();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'pyke_roster_template.csv';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      toast('已下载标准花名册模板 (.csv)');
+    } catch (err) { toast(err.message); }
+  });
+
+  async function runRosterPreview() {
+    const errBox = $('#rosterImportErr');
+    errBox?.classList.remove('show');
+    const file = $('#rosterFileInput')?.files?.[0];
+    if (!file) { toast('请先选择 .csv 或 .xlsx 花名册文件'); return; }
+    const btn = $('#previewRosterBtn');
+    btn.disabled = true;
+    btn.textContent = '解析中…';
+    try {
+      const res = await PlatformApi.previewRosterImport(file);
+      const s = res.summary || {};
+      const rows = res.preview_rows || [];
+      const errs = res.errors || [];
+      $('#rosterPreviewMount').innerHTML = `
+        <div class="roster-summary-grid">
+          <div><span>新建 / 复用教师</span><b>+${esc(s.new_teachers || 0)} / ${esc(s.existing_teachers || 0)}</b></div>
+          <div><span>新建 / 复用班级</span><b>+${esc(s.new_classes || 0)} / ${esc(s.existing_classes || 0)}</b></div>
+          <div><span>新建 / 复用学生</span><b>+${esc(s.new_students || 0)} / ${esc(s.existing_students || 0)}</b></div>
+          <div><span>班级归属 / 异常行</span><b>${esc(s.memberships || 0)} / ${esc(res.error_count || 0)}</b></div>
+        </div>
+        ${errs.length ? `<div class="state-banner warn" style="margin-bottom:10px"><span>校验提示：${errs.slice(0, 6).map(esc).join('；')}</span></div>` : ''}
+        <div class="roster-preview-table">
+          <table class="clean-table">
+            <thead><tr><th>行号</th><th>班级名称</th><th>学期</th><th>授课教师</th><th>学生账号</th></tr></thead>
+            <tbody>${rows.map(r => `<tr><td class="mono">${esc(r.row_no)}</td><td><b>${esc(r.class_name)}</b></td><td>${esc(r.term)}</td><td>${esc(r.teacher_username || '—')}</td><td>${esc(r.student_username || '—')}</td></tr>`).join('')}</tbody>
+          </table>
+        </div>`;
+      if ($('#commitRosterBtn')) $('#commitRosterBtn').disabled = !(res.total_valid_rows > 0);
+    } catch (err) {
+      if (errBox) { errBox.textContent = err.message; errBox.classList.add('show'); }
+      if ($('#commitRosterBtn')) $('#commitRosterBtn').disabled = true;
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '解析预览';
+    }
+  }
+  $('#previewRosterBtn')?.addEventListener('click', runRosterPreview);
+  $('#rosterFileInput')?.addEventListener('change', () => {
+    if ($('#rosterFileInput')?.files?.[0]) runRosterPreview();
+  });
+
+  $('#commitRosterBtn')?.addEventListener('click', async () => {
+    const file = $('#rosterFileInput')?.files?.[0];
+    if (!file) return;
+    const btn = $('#commitRosterBtn');
+    const errBox = $('#rosterImportErr');
+    errBox?.classList.remove('show');
+    btn.disabled = true;
+    btn.textContent = '导入中…';
+    try {
+      const res = await PlatformApi.commitRosterImport(file);
+      const s = res.summary || {};
+      lastRosterCreatedAccounts = Array.isArray(res.created_accounts) ? res.created_accounts : [];
+      if ($('#exportCreatedCredsBtn')) $('#exportCreatedCredsBtn').hidden = lastRosterCreatedAccounts.length === 0;
+      $('#rosterPreviewMount').innerHTML = `
+        <div class="state-banner" style="background:var(--ok-weak);color:var(--ok)">
+          <span>✅ 批量导入完成：新建教师 ${esc(s.created_teachers || 0)} 名、新建班级 ${esc(s.created_classes || 0)} 个、新建学生 ${esc(s.created_students || 0)} 名、新增入班关联 ${esc(s.added_memberships || 0)} 条。</span>
+        </div>`;
+      toast('批量花名册导入成功');
+      await syncAllData({ silent: true });
+    } catch (err) {
+      if (errBox) { errBox.textContent = err.message; errBox.classList.add('show'); }
+      btn.disabled = false;
+    } finally {
+      btn.textContent = '确认批量导入落库';
+    }
+  });
+
+  $('#exportCreatedCredsBtn')?.addEventListener('click', () => {
+    if (!lastRosterCreatedAccounts.length) return;
+    const header = '角色,账号,初始密码,所属班级\n';
+    const body = lastRosterCreatedAccounts.map(a =>
+      `${a.role === 'teacher' ? '教师' : '学生'},${a.username},${a.initial_password},${a.class_name}`
+    ).join('\n');
+    const blob = new Blob(['\ufeff' + header + body], { type: 'text/csv;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'pyke_created_accounts.csv';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  });
+
+  $('#appealForm')?.addEventListener('submit', async e => {
+    e.preventDefault();
+    const errBox = $('#appealModalErr');
+    errBox?.classList.remove('show');
+    const subId = $('#appealSubId')?.value;
+    const reason = ($('#appealReasonInput')?.value || '').trim();
+    if (!subId || reason.length < 3) return;
+    const btn = $('#appealSubmitBtn');
+    btn.disabled = true;
+    btn.textContent = '提交中…';
+    try {
+      const res = await PlatformApi.appealSubmission(subId, reason);
+      closeModal('appealModal');
+      toast(res.message || '复议申请已提交');
+      await syncAllData({ silent: true });
+      renderStudentFeedback(subId);
+    } catch (err) {
+      if (errBox) { errBox.textContent = err.message; errBox.classList.add('show'); }
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '提交复议申请';
+    }
+  });
+
+  // 教师/管理员复核工作台键盘快捷导航（↑ / ↓ 快速切换上一份/下一份待复核）
+  document.addEventListener('keydown', e => {
+    const activeView = $('.view.active')?.dataset.view;
+    if (activeView !== 't-reviews' && activeView !== 'a-reviews') return;
+    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    const visible = getVisiblePendingReviews();
+    if (!visible.length) return;
+    e.preventDefault();
+    const idx = visible.findIndex(r => String(r.reviewId) === String(state.selectedReviewId));
+    const nextIdx = e.key === 'ArrowDown'
+      ? Math.min(visible.length - 1, idx + 1)
+      : Math.max(0, idx - 1);
+    const nextRev = visible[nextIdx];
+    if (!nextRev || String(nextRev.reviewId) === String(state.selectedReviewId)) return;
+    state.selectedReviewId = nextRev.reviewId;
+    const boardSel = activeView === 'a-reviews' ? '#adminReviewBoard' : '#teacherReviewBoard';
+    $$('[data-select-review]', $(boardSel)).forEach(b => b.classList.toggle('selected', b.dataset.selectReview === String(nextRev.reviewId)));
+    loadAndRenderReviewDetail(boardSel, nextRev.reviewId);
+  });
+
+  window.addEventListener('hashchange', () => {
+    const joinCode = parseJoinCodeFromHash();
+    if (!joinCode) return;
+    if (state.user && PlatformApi.getToken()) {
+      if (state.user.role === 'student') openJoinClassModal(joinCode);
+    } else {
+      setupLoginInviteBanner(joinCode);
+    }
+  });
+
 /* =========================================================
    启动初始化
    ========================================================= */
 (async function bootstrap() {
   setLoginRole('student');
+  const initialJoinCode = parseJoinCodeFromHash();
   const token = PlatformApi.getToken();
   if (!token) {
     showLoginScreen();
+    if (initialJoinCode) setupLoginInviteBanner(initialJoinCode);
     return;
   }
 
@@ -4648,9 +5587,13 @@ function applyUiTheme(theme) {
     PlatformApi.setSavedUser(me);
     enterAuthenticatedShell();
     await syncAllData({ silent: true });
+    if (initialJoinCode && me.role === 'student') {
+      openJoinClassModal(initialJoinCode);
+    }
   } catch {
     PlatformApi.clearAuth();
     state.user = null;
     showLoginScreen();
+    if (initialJoinCode) setupLoginInviteBanner(initialJoinCode);
   }
 })();

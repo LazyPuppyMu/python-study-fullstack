@@ -306,9 +306,14 @@
       testScore: parseFiniteNumber(raw.test_score ?? raw.testScore),
       aiTotalScore: parseFiniteNumber(raw.ai_suggested_score ?? raw.ai_total_score ?? raw.aiTotalScore ?? raw.ai_score),
       criterionScores: Array.isArray(raw.criterion_scores ?? raw.criterionScores) ? (raw.criterion_scores ?? raw.criterionScores) : [],
+      aiLineSuggestions: Array.isArray(raw.ai_line_suggestions ?? raw.aiLineSuggestions) ? (raw.ai_line_suggestions ?? raw.aiLineSuggestions) : [],
       aiLogicAnalysis: String(raw.ai_logic_analysis ?? raw.aiLogicAnalysis ?? ''),
       aiIssues: String(raw.ai_issues ?? raw.aiIssues ?? ''),
       aiFeedback: String(raw.ai_feedback ?? raw.aiFeedback ?? ''),
+      appealStatus: String(raw.appeal_status ?? raw.appealStatus ?? ''),
+      appealReason: String(raw.appeal_reason ?? raw.appealReason ?? ''),
+      appealedAt: String(raw.appealed_at ?? raw.appealedAt ?? ''),
+      canAppeal: Boolean(raw.can_appeal ?? raw.canAppeal),
       testLog: String(raw.test_log ?? raw.testLog ?? ''),
       isLocalCache: Boolean(raw.isLocalCache),
     };
@@ -353,7 +358,14 @@
       aiFeedback: String(raw.ai_feedback ?? ''),
       aiLogicAnalysis: String(raw.ai_logic_analysis ?? ''),
       aiIssues: String(raw.ai_issues ?? ''),
+      aiLineSuggestions: Array.isArray(raw.ai_line_suggestions ?? raw.aiLineSuggestions) ? (raw.ai_line_suggestions ?? raw.aiLineSuggestions) : [],
       warningMessage: String(raw.warning_message ?? ''),
+      warningSummary: String(raw.warning_summary ?? raw.warningSummary ?? ''),
+      riskFlags: Array.isArray(raw.risk_flags ?? raw.riskFlags) ? (raw.risk_flags ?? raw.riskFlags) : [],
+      riskBadges: Array.isArray(raw.risk_badges ?? raw.riskBadges) ? (raw.risk_badges ?? raw.riskBadges) : [],
+      appealStatus: String(raw.appeal_status ?? raw.appealStatus ?? ''),
+      appealReason: String(raw.appeal_reason ?? raw.appealReason ?? ''),
+      appealedAt: String(raw.appealed_at ?? raw.appealedAt ?? ''),
       criterionScores: Array.isArray(raw.criterion_scores) ? raw.criterion_scores : [],
       finalScore,
       teacherFeedback: String(raw.teacher_feedback ?? raw.feedback ?? ''),
@@ -374,6 +386,11 @@
       finalScore: published ? parseFiniteNumber(raw.final_score) : null,
       teacherFeedback: published ? String(raw.teacher_feedback ?? raw.feedback ?? '') : '',
       testLog: String(raw.test_log ?? ''),
+      aiLineSuggestions: Array.isArray(raw.ai_line_suggestions ?? raw.aiLineSuggestions) ? (raw.ai_line_suggestions ?? raw.aiLineSuggestions) : [],
+      appealStatus: String(raw.appeal_status ?? raw.appealStatus ?? ''),
+      appealReason: String(raw.appeal_reason ?? raw.appealReason ?? ''),
+      appealedAt: String(raw.appealed_at ?? raw.appealedAt ?? ''),
+      canAppeal: Boolean(raw.can_appeal ?? raw.canAppeal),
       pendingMessage: String(raw.message || '教师正在复核中，请稍后刷新查看最终成绩'),
     };
   }
@@ -393,6 +410,7 @@
         aiLogicAnalysis: r.aiLogicAnalysis || loc.aiLogicAnalysis,
         aiIssues: r.aiIssues || loc.aiIssues,
         criterionScores: r.criterionScores.length ? r.criterionScores : loc.criterionScores,
+        aiLineSuggestions: r.aiLineSuggestions?.length ? r.aiLineSuggestions : (loc.aiLineSuggestions || []),
         testScore: r.testScore !== null ? r.testScore : loc.testScore,
         questionTitle: r.questionTitle || loc.questionTitle,
         isLocalCache: false,
@@ -425,24 +443,41 @@
     const t = review.testScore;
     const a = review.aiTotalScore;
     const diff = (t !== null && a !== null) ? Math.abs(t - a) : null;
-    if (
-      review.warningMessage ||
-      t === 0 ||
-      a === 0 ||
-      (diff !== null && diff > Math.max(15, Math.round(max * 0.25)))
-    ) {
-      return { tier: 'red', label: '高风险/争议', reason: review.warningMessage || (t === 0 ? '沙箱测试 0 分' : 'AI 分与沙箱分偏差较大') };
+    const flags = Array.isArray(review.riskFlags) ? review.riskFlags : [];
+    const hasScript = flags.includes('script_suspected') || /(异常突增|异常暴涨|Computer Use|WebDriver|粘贴拦截|外部粘贴|脚本|机械均匀)/i.test(review.warningMessage || '');
+    const hasSecurity = flags.includes('security_or_injection') || /(禁止导入|security_denied|越权|死循环|超时|注入|干预评分)/i.test(review.warningMessage || '');
+    const hasAppeal = flags.includes('student_appeal') || review.appealStatus === 'pending';
+    const hasJump = flags.includes('sudden_jump');
+    const hasBigGap = flags.includes('score_gap') || (diff !== null && diff > Math.max(15, Math.round(max * 0.2)));
+    const hasZeroCode = flags.includes('zero_with_code');
+    const hasAudit = flags.includes('random_audit');
+
+    if (hasScript) {
+      return { tier: 'red', label: '🤖 疑似脚本/代写', reason: review.warningSummary || review.warningMessage || '检测到脚本/异常输入行为' };
     }
-    if (
-      t !== null &&
-      a !== null &&
-      t >= Math.round(max * 0.95) &&
-      a >= Math.round(max * 0.9) &&
-      diff <= Math.max(5, Math.round(max * 0.1))
-    ) {
-      return { tier: 'green', label: '高置信通过', reason: '沙箱满分且与 AI 初评高度一致' };
+    if (hasSecurity) {
+      return { tier: 'red', label: '🛡 安全/注入红线', reason: review.warningSummary || review.warningMessage || '触发安全或注入红线' };
     }
-    return { tier: 'yellow', label: '常规核对', reason: '部分通过或需确认边界细节' };
+    if (hasAppeal) {
+      return { tier: 'red', label: '📣 学生复议', reason: review.appealReason || '学生发起成绩异议复议' };
+    }
+    if (hasJump) {
+      return { tier: 'red', label: '⚡ 异常跳变', reason: review.warningSummary || '短时间内分数由低骤升至高分' };
+    }
+    if (hasBigGap || review.warningMessage || (t === 0 && a !== null && a > 0)) {
+      return { tier: 'red', label: '⚖ 分差/风险争议', reason: review.warningSummary || review.warningMessage || (t === 0 ? '沙箱测试 0 分且存在评分争议' : 'AI 分与沙箱分偏差较大') };
+    }
+    if (hasZeroCode || t === 0 || a === 0) {
+      return { tier: 'yellow', label: '❓ 非空0分核对', reason: '沙箱测试为 0 分，建议快速确认是否需给步骤分' };
+    }
+    if (hasAudit) {
+      return { tier: 'yellow', label: '🎲 5%随机抽检', reason: '绿灯池 5% 随机质量抽检' };
+    }
+    // 三级分流减负：无任何异常信号且沙箱与 AI 初评分差 <= max(10, 12% 满分) -> 全部归入免审绿灯池
+    if (t !== null && a !== null && diff <= Math.max(10, Math.round(max * 0.12))) {
+      return { tier: 'green', label: '高置信一致', reason: '沙箱与 AI 初评高度一致且无作弊/安全异常，可一键批量采纳' };
+    }
+    return { tier: 'yellow', label: '常规核对', reason: '沙箱与 AI 初评存在一定偏差，建议快速核对' };
   }
 
   /* ---------- 实时代码异常突增检测（单次 >=30 字符 / >=3 行，或 2 秒内 >=60 字符） ---------- */
@@ -813,15 +848,40 @@
     },
 
     async knowledgeChat(kbId, query, options = {}) {
+      const {
+        questionId = null,
+        codeContent = null,
+        clientRun = null,
+        history = null,
+        autoRun = true,
+        ...reqOptions
+      } = options || {};
+      const payload = { kb_id: Number(kbId), query };
+      if (questionId !== null && questionId !== undefined && questionId !== '') {
+        payload.question_id = Number(questionId);
+      }
+      if (typeof codeContent === 'string') {
+        payload.code_content = codeContent;
+      }
+      if (clientRun && typeof clientRun === 'object') {
+        payload.client_run = clientRun;
+      }
+      if (Array.isArray(history) && history.length) {
+        payload.history = history;
+      }
+      if (questionId !== null && questionId !== undefined && questionId !== '') {
+        payload.auto_run = Boolean(autoRun);
+      }
       const data = await this.request('/api/knowledge/chat', {
         method: 'POST',
-        json: { kb_id: Number(kbId), query },
+        json: payload,
         timeoutMs: 45000,
-        ...options,
+        ...reqOptions,
       });
       return {
         answer: String(data?.answer ?? (typeof data === 'string' ? data : JSON.stringify(data))),
         sources: Array.isArray(data?.sources) ? data.sources : [],
+        runSummary: data?.run_summary && typeof data.run_summary === 'object' ? data.run_summary : null,
       };
     },
 
@@ -905,6 +965,8 @@
           term: String(c.term || ''),
           teacherId: parseSafeId(c.teacher_id),
           teacherName: String(c.teacher_name || ''),
+          inviteCode: String(c.invite_code || ''),
+          inviteEnabled: c.invite_enabled !== false,
           studentIds: Array.isArray(c.student_ids) ? c.student_ids.map(parseSafeId).filter(Boolean) : [],
           createdAt: String(c.created_at || ''),
         })).filter(c => c.id !== null);
@@ -1112,6 +1174,91 @@
         }
       }
       return normalizeResult(data, submissionId);
+    },
+
+    async updateClassInviteCode(classId, { refresh = false, enabled } = {}) {
+      const payload = { refresh: Boolean(refresh) };
+      if (enabled !== undefined) payload.enabled = Boolean(enabled);
+      return this.request(`/api/classes/${encodeURIComponent(classId)}/invite-code`, {
+        method: 'POST',
+        json: payload,
+      });
+    },
+
+    async getClassInviteInfo(inviteCode, baseUrl = this.getBaseUrl()) {
+      const check = validateBaseUrl(baseUrl);
+      if (!check.valid) throw new Error(check.error);
+      return this.request(`/api/classes/invite/${encodeURIComponent(String(inviteCode || '').trim().toUpperCase())}`, {
+        method: 'GET',
+        auth: false,
+        baseUrl: check.url,
+      });
+    },
+
+    async joinClassByCode(inviteCode) {
+      return this.request('/api/classes/join', {
+        method: 'POST',
+        json: { invite_code: String(inviteCode || '').trim().toUpperCase() },
+      });
+    },
+
+    async registerAndJoinClass({ username, password, inviteCode }, baseUrl = this.getBaseUrl()) {
+      const check = validateBaseUrl(baseUrl);
+      if (!check.valid) throw new Error(check.error);
+      const data = await this.request('/api/auth/register-join', {
+        method: 'POST',
+        json: {
+          username: String(username || '').trim(),
+          password: String(password || ''),
+          invite_code: String(inviteCode || '').trim().toUpperCase(),
+        },
+        auth: false,
+        baseUrl: check.url,
+      });
+      const token = data?.access_token;
+      if (!token) throw new Error('注册入班响应缺少访问令牌');
+      const user = data?.user && parseSafeId(data.user.id)
+        ? { id: parseSafeId(data.user.id), username: String(data.user.username || username.trim()), role: String(data.user.role || 'student') }
+        : await this.getMe({ token, baseUrl: check.url });
+      return { token, user, classInfo: data?.class_info || null, baseUrl: check.url, origin: check.origin };
+    },
+
+    async downloadRosterTemplate() {
+      const check = validateBaseUrl(this.getBaseUrl());
+      if (!check.valid) throw new Error(check.error);
+      const token = this.getToken();
+      const headers = {};
+      if (token) headers.Authorization = `Bearer ${token}`;
+      const res = await fetch(`${check.url}/api/admin/roster-template`, { method: 'GET', headers });
+      if (!res.ok) throw new Error(`下载模板失败（HTTP ${res.status}）`);
+      return res.blob();
+    },
+
+    async previewRosterImport(file) {
+      const fd = new FormData();
+      fd.append('file', file);
+      return this.request('/api/admin/roster-import/preview', {
+        method: 'POST',
+        body: fd,
+        timeoutMs: 30000,
+      });
+    },
+
+    async commitRosterImport(file) {
+      const fd = new FormData();
+      fd.append('file', file);
+      return this.request('/api/admin/roster-import/commit', {
+        method: 'POST',
+        body: fd,
+        timeoutMs: 60000,
+      });
+    },
+
+    async appealSubmission(submissionId, reason) {
+      return this.request(`/api/questions/submissions/${encodeURIComponent(submissionId)}/appeal`, {
+        method: 'POST',
+        json: { reason: String(reason || '').trim() },
+      });
     },
 
     /* ==================== 教师 / 管理员复核与提交监控 ==================== */

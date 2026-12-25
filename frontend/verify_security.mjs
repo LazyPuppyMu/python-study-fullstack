@@ -223,10 +223,44 @@ await test('M03 & M07: Remote empty code does not overwrite cached code; submit 
 });
 
 // M06
-await test('M06: AI include code checkbox is unchecked by default', async () => {
+await test('M06: AI context sync is default-on with visible disclosure and opt-out omits code/question', async () => {
   const html = fs.readFileSync(path.join(DIR, 'index.html'), 'utf8');
-  assert.match(html, /<input type="checkbox" id="aiIncludeCode">/);
-  assert.doesNotMatch(html, /id="aiIncludeCode"[^>]*checked/);
+  assert.match(html, /<input type="checkbox" id="aiIncludeCode" checked>/);
+  assert.match(html, /<div class="ai-privacy-note" id="aiPrivacyNote">/);
+  assert.doesNotMatch(html, /id="aiPrivacyNote"[^>]*hidden/);
+
+  const sentPayloads = [];
+  const { api } = loadApiSandbox(async (url, opts) => {
+    if (url.includes('/api/knowledge/chat')) {
+      sentPayloads.push(JSON.parse(opts.body));
+      return {
+        ok: true,
+        text: async () => JSON.stringify({
+          answer: '已结合题面与测试结果给出提示',
+          sources: [],
+          run_summary: { executed_by: 'server_auto', passed_count: 1, total_count: 2, results: [] },
+        }),
+      };
+    }
+    return { ok: true, text: async () => '[]' };
+  });
+  api.commitSession('tok', { id: 3, username: 'stu1', role: 'student' }, 'https://a.local');
+
+  const withCtx = await api.knowledgeChat(1, '给我下一步思路提示', {
+    questionId: 7,
+    codeContent: 'def f(x):\n    return x\n',
+    history: [{ role: 'user', content: '上一轮' }],
+    autoRun: true,
+  });
+  assert.equal(sentPayloads[0].question_id, 7);
+  assert.equal(sentPayloads[0].code_content, 'def f(x):\n    return x\n');
+  assert.equal(sentPayloads[0].auto_run, true);
+  assert.equal(withCtx.runSummary.executed_by, 'server_auto');
+
+  await api.knowledgeChat(1, '什么是切片？');
+  assert.equal('question_id' in sentPayloads[1], false);
+  assert.equal('code_content' in sentPayloads[1], false);
+  assert.equal('client_run' in sentPayloads[1], false);
 });
 
 // v3-1: AI prompt generation nested payload parsing
@@ -271,12 +305,15 @@ await test('v3-2: Classes fallback cleanly to origin-partitioned local_config on
   assert.equal(resB.items.length, 0);
 });
 
-// v3-3: Review tier classification (green / yellow / red)
+// v3-3: Review tier classification (6-trigger 3-tier system: green consistent / yellow audit or zero / red script, appeal, gap)
 await test('v3-3: Review tier classification separates green/yellow/red accurately', async () => {
   const { api } = loadApiSandbox(async () => ({ ok: true, text: async () => '[]' }));
   assert.equal(api.classifyReviewTier({ testScore: 20, aiTotalScore: 20, warningMessage: '' }, 20).tier, 'green');
-  assert.equal(api.classifyReviewTier({ testScore: 15, aiTotalScore: 16, warningMessage: '' }, 20).tier, 'yellow');
+  assert.equal(api.classifyReviewTier({ testScore: 15, aiTotalScore: 16, warningMessage: '' }, 20).tier, 'green');
+  assert.equal(api.classifyReviewTier({ testScore: 15, aiTotalScore: 15, warningMessage: '', riskFlags: ['random_audit'] }, 20).tier, 'yellow');
+  assert.equal(api.classifyReviewTier({ testScore: 0, aiTotalScore: 0, warningMessage: '', riskFlags: ['zero_with_code'] }, 20).tier, 'yellow');
   assert.equal(api.classifyReviewTier({ testScore: 0, aiTotalScore: 18, warningMessage: '' }, 20).tier, 'red');
+  assert.equal(api.classifyReviewTier({ testScore: 20, aiTotalScore: 20, warningMessage: '', riskFlags: ['script_suspected'] }, 20).tier, 'red');
   assert.equal(api.classifyReviewTier({ testScore: 20, aiTotalScore: 19, warningMessage: '分数校验异常' }, 20).tier, 'red');
 });
 
@@ -436,6 +473,61 @@ await test('guard-4: F3 askAi distinguishes requested/failed/helped and preserve
   assert.ok(afterFetch.includes('if (!answerText)') && afterFetch.includes('aiHelped: true'), 'must mark aiHelped=true only on non-empty reply');
   const catchPart = afterFetch.split('catch (e)')[1];
   assert.ok(catchPart && !catchPart.includes('aiHelped: false') && !catchPart.includes('aiHelped: true'), 'catch block must not flip aiHelped on error');
+});
+
+// ui-md: Safe Markdown renderer renders headings/bold/inline-code/lists/fenced-code without raw tokens or XSS
+await test('ui-md: renderAiAnswer renders Markdown cleanly and escapes HTML/XSS safely', async () => {
+  const appCode = fs.readFileSync(path.join(DIR, 'app.js'), 'utf8');
+  const escSrc = appCode.match(/function esc\([^)]*\)[\s\S]*?\n\}/)[0];
+  const inlineSrc = appCode.match(/function renderMdInline\(raw\)[\s\S]*?\n\}/)[0];
+  const blocksSrc = appCode.match(/function renderMdBlocks\(chunk\)[\s\S]*?\n\}/)[0];
+  const ansSrc = appCode.match(/function renderAiAnswer\(answer\)[\s\S]*?\n\}/)[0];
+  const sb = {};
+  vm.createContext(sb);
+  vm.runInContext(`${escSrc}\n${inlineSrc}\n${blocksSrc}\n${ansSrc}`, sb);
+
+  const sample = [
+    '## ① 当前进度与测试诊断',
+    '',
+    '当前 `clean_tag` 只有 `*args`，核心是**拆分空白 → 转小写**。',
+    '- 第一步：用 `split()` 切分',
+    '- <img src=x onerror=alert(1)>',
+    '```python',
+    'def clean_tag(s):',
+    '    return s.strip()',
+    '```',
+  ].join('\n');
+  const out = sb.renderAiAnswer(sample);
+  assert.ok(out.includes('<h4 class="md-h md-h2">① 当前进度与测试诊断</h4>'), 'heading must render without ##');
+  assert.ok(!out.includes('## ①'), 'raw ## must not leak');
+  assert.ok(out.includes('<code class="md-inline-code">clean_tag</code>'));
+  assert.ok(out.includes('<code class="md-inline-code">*args</code>'), 'asterisks inside inline code must not turn into em');
+  assert.ok(out.includes('<strong>拆分空白 → 转小写</strong>'));
+  assert.ok(out.includes('<ul class="md-list">'));
+  assert.ok(out.includes('class="ai-code-block"') && out.includes('class="ai-copy-code"'));
+  assert.ok(!out.includes('<img src=x'), 'XSS payload must be escaped');
+  assert.ok(out.includes('&lt;img src=x onerror=alert(1)&gt;'));
+});
+
+// qr-lite: Offline QR generator builds valid ISO matrix & SVG for invite join URL
+await test('qr-lite: QrLite generates valid QR matrix and SVG without external CDN', async () => {
+  const sb = { TextEncoder };
+  sb.window = sb;
+  sb.globalThis = sb;
+  vm.createContext(sb);
+  vm.runInContext(fs.readFileSync(path.join(DIR, 'qr-lite.js'), 'utf8'), sb);
+  const url = 'https://35.213.17.240/#/join?code=PY7K9M';
+  const mat = sb.QrLite.encodeMatrix(url);
+  assert.ok(mat.length >= 29 && mat.length <= 41, `unexpected QR size: ${mat.length}`);
+  // Verify top-left 7x7 finder outer ring is solid dark
+  for (let i = 0; i < 7; i++) {
+    assert.equal(mat[0][i], 1);
+    assert.equal(mat[6][i], 1);
+    assert.equal(mat[i][0], 1);
+    assert.equal(mat[i][6], 1);
+  }
+  const svg = sb.QrLite.toSvg(url, { size: 200 });
+  assert.ok(svg.startsWith('<svg ') && svg.includes('<path d="M') && svg.endsWith('</svg>'));
 });
 
 console.log(`\nALL ${passed} SECURITY & V3 FEATURE TESTS PASSED.`);

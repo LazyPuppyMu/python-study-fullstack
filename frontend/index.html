@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' http://localhost:* http://127.0.0.1:* https:; object-src 'none'; base-uri 'none'; form-action 'self';">
   <title>Python 课练 · 教-学-评一体化平台 v3</title>
-  <link rel="stylesheet" href="styles.css?v=20261221-v35">
+  <link rel="stylesheet" href="styles.css?v=20261225-v39">
 </head>
 <body class="unauthenticated">
 
@@ -83,6 +83,14 @@
         <div class="login-card-head">
           <h2>账号登录</h2>
           <p id="loginRoleHint">请选择你的身份并输入账号密码</p>
+        </div>
+
+        <div class="login-invite-banner" id="loginInviteBanner" hidden>
+          <div class="login-invite-info" id="loginInviteInfo"></div>
+          <div class="login-invite-mode" role="group" aria-label="入班方式">
+            <button type="button" class="on" data-invite-mode="register">新学生注册并入班</button>
+            <button type="button" data-invite-mode="login">已有账号登录入班</button>
+          </div>
         </div>
 
         <div class="role-tabs" id="loginRoleTabs" role="tablist" aria-label="选择登录身份">
@@ -179,6 +187,7 @@
             <a class="btn btn-primary btn-lg" id="sHeroContinue" href="#/s-tasks">查看课程任务 <svg class="ic"><use href="#i-arrow"/></svg></a>
             <a class="btn btn-ghost btn-lg" href="#/s-feedback">查看评价反馈</a>
             <a class="btn btn-ghost btn-lg" href="#/s-profile"><svg class="ic sm"><use href="#i-spark"/></svg>学习情况 AI 评价</a>
+            <button class="btn btn-ghost btn-lg" type="button" data-open-join-modal>扫码 / 邀请码入班</button>
           </div>
         </div>
         <div class="s-resume-slot" id="sResumeCard"></div>
@@ -355,27 +364,40 @@
       </div>
     </div>
 
+    <!-- 拖拽分隔条：左右调整编辑器与 AI 辅导宽度 -->
+    <div class="ws-resizer-x ws-resizer-ai" id="wsResizerAi" role="separator" aria-orientation="vertical" aria-label="拖动调整代码区与AI辅导面板宽度" tabindex="0"></div>
+
     <!-- 右：知识库 AI 辅导 -->
     <div class="pane ai-pane" id="workspaceAi">
-      <div class="ai-head"><span class="ai-orb"></span><h3>课程知识库辅导</h3><button class="icon-btn" id="aiClose" title="收起"><svg class="ic sm"><use href="#i-x"/></svg></button></div>
+      <div class="ai-head">
+        <span class="ai-orb"></span>
+        <h3>AI 编程辅导</h3>
+        <div class="ai-head-actions">
+          <button class="ai-head-btn" id="aiExpandBtn" type="button" title="展开/还原宽屏阅读" aria-pressed="false">展开</button>
+          <button class="ai-head-btn" id="aiClearBtn" type="button" title="清空当前题目对话">清空</button>
+          <button class="icon-btn" id="aiClose" type="button" title="收起"><svg class="ic sm"><use href="#i-x"/></svg></button>
+        </div>
+      </div>
       <div class="kb-bar">
         <span>知识库</span>
-        <select id="kbSelect"></select>
+        <select id="kbSelect" aria-label="选择课程知识库"></select>
       </div>
-      <div class="ai-rule">基于教师上传的课程知识库文档实时答疑（<code>POST /api/knowledge/chat</code>）。</div>
       <div class="ai-body" id="aiBody" role="log" aria-label="辅导对话"></div>
-      <div class="chips">
-        <button type="button">给我下一步思路提示</button>
-        <button type="button">帮我检查逻辑边界</button>
-        <button type="button">解释相关知识点</button>
+      <div class="chips" role="group" aria-label="快捷提问">
+        <button type="button" data-prompt="给我下一步思路提示">下一步思路</button>
+        <button type="button" data-prompt="为什么测试没通过">查失败原因</button>
+        <button type="button" data-prompt="帮我检查逻辑边界">查逻辑边界</button>
+        <button type="button" data-prompt="解释本题相关知识点">讲知识点</button>
       </div>
-      <div class="ai-privacy-note" id="aiPrivacyNote" hidden>
-        已勾选「附带代码」：本次提问将把题目标题与编辑器中的全部代码一并发送至后端知识库接口（后端可能转发给模型服务）。
-      </div>
-      <div class="ai-input">
-        <textarea id="aiInput" aria-label="辅导问题" placeholder="描述你遇到的问题"></textarea>
-        <label><input type="checkbox" id="aiIncludeCode"> 附带代码</label>
-        <button id="aiSend" type="button" title="发送" aria-label="发送问题"><svg class="ic sm"><use href="#i-up"/></svg></button>
+      <div class="ai-composer">
+        <div class="ai-input">
+          <textarea id="aiInput" rows="2" aria-label="辅导问题" placeholder="简单问一句即可，如：为什么不对 / 下一步怎么写（Enter 发送）"></textarea>
+          <div class="ai-input-foot">
+            <label class="ai-ctx-toggle"><input type="checkbox" id="aiIncludeCode" checked> 同步做题背景</label>
+            <button id="aiSend" type="button" title="发送" aria-label="发送问题"><svg class="ic sm"><use href="#i-up"/></svg></button>
+          </div>
+        </div>
+        <div class="ai-privacy-note" id="aiPrivacyNote">已同步：本题要求 · 当前代码 · 公开样例结果（不含隐藏用例）</div>
       </div>
     </div>
   </div>
@@ -450,13 +472,13 @@
 
 <!-- 教师端：待批改复核 -->
 <section class="view teacher-view" data-view="t-reviews" data-role="teacher">
-  <div class="wrap t-main">
-    <div class="page-head" style="padding-top:36px">
-      <span class="eyebrow">复核学生提交并发布最终成绩</span>
+  <div class="wrap wrap-wide t-main">
+    <div class="page-head" style="padding-top:28px;margin-bottom:18px">
+      <span class="eyebrow">异常驱动三级分流 · 高置信绿灯一键批复 · 风险/脚本红灯聚焦核对</span>
       <h1>待批改复核</h1>
-      <p>查看学生源码、沙箱测试分与 AI 初评草稿，输入最终成绩与评语发布后，学生端将立即可见。</p>
+      <p>左侧筛选待复核提交，右侧双栏同屏对照源码、风险预警与 AI 初评，支持快捷键（↑/↓ 切题，Ctrl+Enter 发布）。</p>
     </div>
-    <div class="t-dashboard-grid" id="teacherReviewBoard"></div>
+    <div class="t-dashboard-grid review-board" id="teacherReviewBoard"></div>
   </div>
   <footer class="footer"><div class="wrap"><span>接口：GET /api/questions/reviews/pending · POST /api/questions/reviews/{id}/publish</span><span class="footer-source"></span></div></footer>
 </section>
@@ -489,7 +511,10 @@
         <h1>班级概览</h1>
         <p id="tClassesSummary">查看各班级人数、待复核数与成员列表</p>
       </div>
-      <button class="btn btn-primary" type="button" data-open-class-modal><svg class="ic sm"><use href="#i-plus"/></svg>新建班级</button>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <button class="btn btn-dark" type="button" data-open-roster-import><svg class="ic sm"><use href="#i-up"/></svg>批量导入 CSV/Excel</button>
+        <button class="btn btn-primary" type="button" data-open-class-modal><svg class="ic sm"><use href="#i-plus"/></svg>新建班级</button>
+      </div>
     </div>
     <div id="tClassesContainer"></div>
   </div>
@@ -576,7 +601,10 @@
         <h1>用户管理</h1>
         <p id="aUsersSummary">正在加载全站用户…</p>
       </div>
-      <button class="btn btn-primary" type="button" data-open-user-modal><svg class="ic sm"><use href="#i-plus"/></svg>创建新账号</button>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <button class="btn btn-dark" type="button" data-open-roster-import><svg class="ic sm"><use href="#i-up"/></svg>批量导入 CSV/Excel</button>
+        <button class="btn btn-primary" type="button" data-open-user-modal><svg class="ic sm"><use href="#i-plus"/></svg>创建新账号</button>
+      </div>
     </div>
     <div class="task-toolbar">
       <div class="seg" id="aUserRoleSeg">
@@ -620,7 +648,10 @@
         <h1>班级管理</h1>
         <p id="aClassesSummary">创建班级、指定授课教师并关联多名学生</p>
       </div>
-      <button class="btn btn-primary" type="button" data-open-class-modal><svg class="ic sm"><use href="#i-plus"/></svg>新建班级</button>
+      <div style="display:flex;gap:10px;flex-wrap:wrap">
+        <button class="btn btn-dark" type="button" data-open-roster-import><svg class="ic sm"><use href="#i-up"/></svg>批量导入 CSV/Excel</button>
+        <button class="btn btn-primary" type="button" data-open-class-modal><svg class="ic sm"><use href="#i-plus"/></svg>新建班级</button>
+      </div>
     </div>
     <div id="aClassesContainer"></div>
   </div>
@@ -642,13 +673,13 @@
 
 <!-- 管理员：复核监管 -->
 <section class="view admin-view" data-view="a-reviews" data-role="admin">
-  <div class="wrap t-main">
-    <div class="page-head" style="padding-top:36px">
-      <span class="eyebrow">管理员复核监管（可直接干预并发布最终成绩）</span>
+  <div class="wrap wrap-wide t-main">
+    <div class="page-head" style="padding-top:28px;margin-bottom:18px">
+      <span class="eyebrow">管理员复核监管（异常驱动三级分流 · 可直接干预并发布最终成绩）</span>
       <h1>复核监管</h1>
-      <p>查看全站待复核提交详情，必要时可直接复核并发布最终成绩。</p>
+      <p>全局监管待复核提交，重点聚焦疑似脚本/代写、分差争议与学生复议记录。</p>
     </div>
-    <div class="t-dashboard-grid" id="adminReviewBoard"></div>
+    <div class="t-dashboard-grid review-board" id="adminReviewBoard"></div>
   </div>
   <footer class="footer"><div class="wrap"><span>管理员复核监管</span><span class="footer-source"></span></div></footer>
 </section>
@@ -920,6 +951,105 @@
   </div>
 </div>
 
+<!-- ===================== 弹窗：教师邀请学生入班（邀请码 + 二维码） ===================== -->
+<div class="modal-backdrop" id="inviteClassModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="inviteClassModalTitle">
+    <div class="modal-head">
+      <h2 id="inviteClassModalTitle">邀请学生加入班级</h2>
+      <button class="icon-btn" type="button" data-close-modal="inviteClassModal" aria-label="关闭"><svg class="ic sm"><use href="#i-x"/></svg></button>
+    </div>
+    <p class="modal-sub" id="inviteClassSub">学生微信/浏览器扫码即可直接注册或登录并加入本班级（支持课堂大屏投屏）。</p>
+    <div class="invite-qr-stage">
+      <div class="invite-qr-box" id="inviteQrMount"></div>
+      <div class="invite-code-panel">
+        <span class="invite-code-lbl">6 位班级邀请码</span>
+        <div class="invite-code-big" id="inviteCodeText">------</div>
+        <div class="invite-link-text" id="inviteLinkText"></div>
+        <div class="invite-actions-row">
+          <button class="btn btn-primary btn-sm" type="button" id="copyInviteLinkBtn">复制入班链接</button>
+          <button class="btn btn-ghost btn-sm" type="button" id="copyInviteCodeBtn">复制邀请码</button>
+          <button class="btn btn-ghost btn-sm" type="button" id="refreshInviteCodeBtn">刷新新码</button>
+        </div>
+        <label class="invite-enable-row">
+          <input type="checkbox" id="inviteEnabledCheck" checked> 允许学生通过该邀请码/二维码自主加入
+        </label>
+      </div>
+    </div>
+    <div class="modal-actions">
+      <button class="btn btn-dark" type="button" data-close-modal="inviteClassModal">完成</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== 弹窗：学生输入邀请码加入班级 ===================== -->
+<div class="modal-backdrop" id="joinClassModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="joinClassModalTitle">
+    <div class="modal-head">
+      <h2 id="joinClassModalTitle">输入邀请码加入班级</h2>
+      <button class="icon-btn" type="button" data-close-modal="joinClassModal" aria-label="关闭"><svg class="ic sm"><use href="#i-x"/></svg></button>
+    </div>
+    <p class="modal-sub">向任课教师获取 6 位班级邀请码，输入后立即加入对应班级并同步课程任务。</p>
+    <div class="modal-err" id="joinClassErr"></div>
+    <form id="joinClassForm">
+      <div class="field">
+        <label for="joinCodeInput">班级邀请码 *</label>
+        <input id="joinCodeInput" type="text" maxlength="16" placeholder="例如：PY7K9M" style="text-transform:uppercase;letter-spacing:2px;font-family:var(--mono);font-size:16px" required>
+      </div>
+      <div class="join-preview-card" id="joinClassPreview" hidden></div>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" type="button" data-close-modal="joinClassModal">取消</button>
+        <button class="btn btn-primary" type="submit" id="joinClassSubmitBtn">确认加入班级</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- ===================== 弹窗：管理员 CSV / Excel 批量导入师生成建制花名册 ===================== -->
+<div class="modal-backdrop" id="rosterImportModal">
+  <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="rosterImportTitle">
+    <div class="modal-head">
+      <h2 id="rosterImportTitle">批量导入教师、班级与学生（CSV / Excel）</h2>
+      <button class="icon-btn" type="button" data-close-modal="rosterImportModal" aria-label="关闭"><svg class="ic sm"><use href="#i-x"/></svg></button>
+    </div>
+    <p class="modal-sub">支持上传 <code>.xlsx</code> 或 <code>.csv</code> 教务花名册：系统将先预览校验结果，确认后自动批量创建教师、班级、学生并建立班级归属（已有账号幂等复用，不覆盖旧数据）。</p>
+    <div class="modal-err" id="rosterImportErr"></div>
+    <div class="roster-upload-bar">
+      <input type="file" id="rosterFileInput" accept=".csv,.xlsx" style="flex:1">
+      <button class="btn btn-ghost btn-sm" type="button" id="downloadRosterTplBtn">下载标准模板 (.csv)</button>
+      <button class="btn btn-dark btn-sm" type="button" id="previewRosterBtn">解析预览</button>
+    </div>
+    <div id="rosterPreviewMount"></div>
+    <div class="modal-actions">
+      <button class="btn btn-ghost" type="button" data-close-modal="rosterImportModal">关闭</button>
+      <button class="btn btn-ghost" type="button" id="exportCreatedCredsBtn" hidden>导出新建账号密码 (.csv)</button>
+      <button class="btn btn-primary" type="button" id="commitRosterBtn" disabled>确认批量导入落库</button>
+    </div>
+  </div>
+</div>
+
+<!-- ===================== 弹窗：学生 48 小时成绩异议复议 ===================== -->
+<div class="modal-backdrop" id="appealModal">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="appealModalTitle">
+    <div class="modal-head">
+      <h2 id="appealModalTitle">申请成绩复核（异议复议）</h2>
+      <button class="icon-btn" type="button" data-close-modal="appealModal" aria-label="关闭"><svg class="ic sm"><use href="#i-x"/></svg></button>
+    </div>
+    <p class="modal-sub">成绩发布后 48 小时内可发起一次复议；提交后该作业将重新置顶进入任课教师的必复核队列。</p>
+    <div class="modal-err" id="appealModalErr"></div>
+    <form id="appealForm">
+      <input type="hidden" id="appealSubId">
+      <div class="field">
+        <label for="appealReasonInput">请简明说明异议原因 *</label>
+        <textarea id="appealReasonInput" rows="4" minlength="3" maxlength="600" placeholder="例如：核心算法已按题面要求实现，仅输出格式多了一个空格导致沙箱扣分，申请复核步骤分。" required></textarea>
+      </div>
+      <div class="modal-actions">
+        <button class="btn btn-ghost" type="button" data-close-modal="appealModal">取消</button>
+        <button class="btn btn-primary" type="submit" id="appealSubmitBtn">提交复议申请</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <!-- ===================== 弹窗：挑战任务拦截 / 切屏违规提示 ===================== -->
 <div class="modal-backdrop" id="submitBlockModal">
   <div class="modal" role="alertdialog" aria-modal="true" aria-labelledby="submitBlockTitle">
@@ -939,9 +1069,10 @@
 <div class="toast" id="toast"><svg class="ic sm"><use href="#i-check"/></svg><span></span></div>
 
 <script src="config.js"></script>
-<script src="py-runner.js?v=20261221-v35"></script>
-<script src="api.js?v=20261221-v35"></script>
+<script src="qr-lite.js?v=20261225-v39"></script>
+<script src="py-runner.js?v=20261225-v39"></script>
+<script src="api.js?v=20261225-v39"></script>
 <script src="analytics-ui.js"></script>
-<script src="app.js?v=20261221-v35"></script>
+<script src="app.js?v=20261225-v39"></script>
 </body>
 </html>
